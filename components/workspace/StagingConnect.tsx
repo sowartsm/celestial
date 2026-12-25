@@ -58,14 +58,21 @@ export default function StagingConnect() {
   async function requestWorkspace(action?: Action): Promise<WorkspaceState> {
     const session = (await client.current?.auth.getSession())?.data.session;
     if (!session) throw new Error("Session expired. Sign out and sign in again.");
-    const response=await fetch("/api/staging/workspace",{
-      method:action?"POST":"GET",
-      headers:{Authorization:"Bearer "+session.access_token, ...(action?{"Content-Type":"application/json"}:{})},
-      body:action?JSON.stringify(action):undefined,cache:"no-store"
-    });
-    const data=await response.json();
-    if(!response.ok)throw new Error(data.error||"Staging request failed.");
-    return data as WorkspaceState;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),25000);
+    try {
+      const response=await fetch("/api/staging/workspace",{
+        method:action?"POST":"GET",
+        headers:{Authorization:"Bearer "+session.access_token, ...(action?{"Content-Type":"application/json"}:{})},
+        body:action?JSON.stringify(action):undefined,cache:"no-store",signal:controller.signal
+      });
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||"Staging request failed.");
+      return data as WorkspaceState;
+    }catch(error){
+      if(controller.signal.aborted)throw new Error("Request timed out. Its final database result is not confirmed.");
+      throw error;
+    }finally{clearTimeout(timer);}
   }
   async function openWorkspace(){
     setBusy(true);setError("");
@@ -73,7 +80,7 @@ export default function StagingConnect() {
     catch(e){setError(e instanceof Error?e.message:"Cannot open staging workspace.");}
     finally{setBusy(false);}
   }
-  if(workspace)return <Workspace live={{initial:workspace,mutate:requestWorkspace,signOut}}/>;
+  if(workspace)return <Workspace live={{initial:workspace,mutate:requestWorkspace,reload:()=>requestWorkspace(),signOut}}/>;
   return <main className={styles.root} data-theme={theme}>
     <header className={styles.top}><div className={styles.brand}><Sparkles size={20}/><b>Celestial</b><span>Staging connection</span></div><button type="button" className={styles.secondary} onClick={toggleTheme}>Switch theme</button></header>
     <section className={styles.single}>

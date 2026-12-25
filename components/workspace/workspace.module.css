@@ -397,3 +397,12 @@
   .rail button{font-size:10px}
 }
 @media(max-width:375px){.categoryEdit{flex-wrap:wrap}.categoryEdit .field{flex:1 1 100%}.categorySelect{max-width:120px!important}}
+
+/* Keep normal saving unobtrusive; only errors need a recovery panel. */
+.connection i[data-saving=true]{background:var(--accent)}
+.saveProblem{flex:none;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--rose);max-height:35dvh;overflow:auto}
+.saveProblem>div:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.saveProblem b{font-size:13px;color:var(--rose)}
+.saveProblem p{margin-top:3px;color:var(--muted);font-size:12px}
+.saveProblem>.actions{justify-content:flex-end}
+@media(max-width:780px){.saveProblem{flex-direction:column;gap:6px;padding:9px 12px}.saveProblem>.actions{justify-content:flex-start}.saveProblem .primary,.saveProblem .secondary{min-height:36px}}
