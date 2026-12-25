@@ -25,8 +25,10 @@ export type EditablePlayer = {
   origin: string; tags: string; note: string; friendNote: string; privateNote: string;
   gameId: string; dob: string; friend_status: string; file: string;
 };
+export type EncounterRecord={id:string;occurredAt:string};
 export type Player = EditablePlayer & {
   uid: string; firstEncounter: string; encounters: string[]; starred: boolean;
+  encounterRecords?:EncounterRecord[];
   // Directory entries intentionally omit note bodies and encounter/history details.
   detailsLoaded?: boolean; lastEncounter?: string; encounterCount?: number; archivedAt?:string;
 };
@@ -38,6 +40,8 @@ export type CategoryAction=
   | {type:"category-delete";id:string;timestamp:string}
   | {type:"category-member";id:string;uid:string;member:boolean;timestamp:string};
 export type WorkspaceState = { players: Player[]; history: Change[]; categories: Category[]; activityLoaded?:boolean };
+export function encounterRecords(player:Player):EncounterRecord[]{return player.encounterRecords??player.encounters.map((occurredAt,i)=>({id:"local-"+i+"-"+occurredAt,occurredAt}));}
+function encounterState(records:EncounterRecord[]){const sorted=[...records].sort((a,b)=>Date.parse(b.occurredAt)-Date.parse(a.occurredAt));const encounters=sorted.map(r=>r.occurredAt);return {encounterRecords:sorted,encounters,firstEncounter:encounters[encounters.length-1]??"",lastEncounter:encounters[0]??"",encounterCount:encounters.length};}
 export function latestEncounter(player:Player):string{return player.detailsLoaded===false?player.lastEncounter??"":player.encounters[0]??"";}
 export type BatchOperation="archive"|"restore"|"star"|"unstar"|"category-add"|"tag-add"|"tag-toggle"|"relationship"|"relationship-toggle"|"origin";
 export type BatchAction={type:"batch";uids:string[];operation:BatchOperation;value?:string;timestamp:string};
@@ -48,7 +52,7 @@ export type Action = CategoryAction | BatchAction
   | { type: "edit"; uid: string; patch: Partial<EditablePlayer>; timestamp: string }
   | { type: "star"; uid: string; timestamp: string }
   | { type: "encounter"; uid: string; timestamp: string; manual?: boolean }
-  | {type:"correct-encounter";uid:string;timestamp:string;previous:string;occurredAt:string};
+  | {type:"encounter-change";uid:string;id:string;timestamp:string;previous:string;operation:"edit"|"remove";occurredAt?:string};
 export function blankPlayer(): EditablePlayer {
   return { name: "", nickname: "", relationship: "Traveler", origin: "", tags: "", note: "", friendNote: "", privateNote: "", gameId:"", dob:"", friend_status:"", file:"" };
 }
@@ -133,7 +137,7 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   if (action.type === "add") {
     if (state.players.some(p => p.uid === action.uid) || !/^\d+$/.test(action.uid) || !action.name.trim()) return state;
     const player: Player = { ...blankPlayer(), uid:action.uid,name:action.name.trim(),relationship:action.relationship,
-      firstEncounter:action.timestamp,encounters:[action.timestamp],starred:false };
+      ...encounterState([{id:"local-add-"+action.timestamp,occurredAt:action.timestamp}]),starred:false };
     return { ...state,players:[player,...state.players], history:[{uid:player.uid,name:player.name,timestamp:action.timestamp,message:"Player added"},...state.history] };
   }
   const old = state.players.find(p => p.uid === action.uid);
@@ -145,14 +149,25 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     messages = [player.starred ? "Player starred" : "Player unstarred"];
   } else if (action.type === "encounter") {
     if(old.detailsLoaded===false)return state;
-    const encounters=[action.timestamp,...old.encounters].sort((a,b)=>Date.parse(b)-Date.parse(a));
-    player = {...old, encounters, firstEncounter:encounters[encounters.length-1]};
+    const records=encounterRecords(old);
+    let id="local-"+action.timestamp;while(records.some(r=>r.id===id))id+="-";
+    player={...old,...encounterState([{id,occurredAt:action.timestamp},...records])};
     messages = ["Encounter recorded"];
-  } else if(action.type==="correct-encounter"){
-    if(old.detailsLoaded===false||!old.encounters.length||Date.parse(old.firstEncounter)!==Date.parse(action.previous))return state;
-    const encounters=[...old.encounters];encounters[encounters.length-1]=action.occurredAt;encounters.sort((a,b)=>Date.parse(b)-Date.parse(a));
-    player={...old,encounters,firstEncounter:encounters[encounters.length-1]};
-    messages=["First encounter corrected: "+formatDate(action.previous)+" → "+formatDate(action.occurredAt)];
+  } else if(action.type==="encounter-change"){
+    if(old.detailsLoaded===false)return state;
+    const records=encounterRecords(old);
+    const record=records.find(r=>r.id===action.id);
+    if(!record||Date.parse(record.occurredAt)!==Date.parse(action.previous))return state;
+    const label=(value:string)=>formatDate(value)+" "+formatTime(value)+" IST";
+    if(action.operation==="edit"){
+      const date=action.occurredAt;
+      if(!date||!Number.isFinite(Date.parse(date))||Date.parse(date)>Date.now()||Date.parse(date)===Date.parse(record.occurredAt))return state;
+      player={...old,...encounterState(records.map(r=>r.id===action.id?{...r,occurredAt:date}:r))};
+      messages=["Encounter edited: "+label(record.occurredAt)+" → "+label(date)];
+    }else if(action.operation==="remove"){
+      player={...old,...encounterState(records.filter(r=>r.id!==action.id))};
+      messages=["Encounter removed: "+label(record.occurredAt)];
+    }else return state;
   } else if (action.type === "edit") {
     if(old.detailsLoaded===false)return state;
     const patch = {...action.patch};

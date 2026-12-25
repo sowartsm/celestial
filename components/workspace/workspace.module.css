@@ -424,3 +424,14 @@
 .categoryMemberDetails{grid-column:1/-1;width:100%;padding:6px 0;color:var(--muted)}.categoryMemberDetails summary{cursor:pointer;margin-bottom:7px}
 
 @media(max-width:780px){.tools{flex-wrap:wrap}.rail button{min-width:0}.rail button span{font-size:10px}.categoryMemberDetails{flex-basis:100%}.personText{min-width:0}}
+
+/* Per-encounter actions stay collapsed until requested. */
+.encounterItem{min-width:0}
+.encounterItem .event{display:flex;align-items:center}
+.encounterText{flex:1;min-width:0}
+.encounterItem .event>.icon{flex:none;margin-left:auto}
+.encounterMenu,.encounterEdit{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;margin:0 0 6px;border:1px solid var(--edge);border-radius:7px;background:var(--panel)}
+.encounterEdit .field{flex:1 1 170px;min-width:0}
+.encounterEdit .actions{margin-left:auto;align-self:flex-end}
+.encounterEdit .error{flex:1 1 100%}
+@media(max-width:780px){.encounterItem .event>.icon{min-width:40px;min-height:40px}}
