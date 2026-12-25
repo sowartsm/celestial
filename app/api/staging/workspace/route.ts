@@ -3,12 +3,13 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { blankPlayer, parseCategories, editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
 
 import type { WorkspaceDelta } from "@/lib/workspace/delta";
+import { ServerTimings } from "@/lib/workspace/serverTimings";
 
 export const dynamic = "force-dynamic";
 function reply(body: object, status = 200) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store, private" } });
 }
-async function authorize(request: NextRequest) {
+async function verifyIdentity(request: NextRequest,timing:ServerTimings) {
   const url = process.env.NEXT_PUBLIC_CELESTIAL_STAGING_URL;
   const publishable = process.env.NEXT_PUBLIC_CELESTIAL_STAGING_PUBLISHABLE_KEY;
   const secret = process.env.CELESTIAL_STAGING_SECRET_KEY;
@@ -16,10 +17,16 @@ async function authorize(request: NextRequest) {
   const token=request.headers.get("authorization")?.match(/^Bearer ([^\s]+)$/i)?.[1];
   if (!token) return { response:reply({error:"Sign in required."},401) };
   const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
-  const {data,error}=await createClient(url,publishable,options).auth.getUser(token);
+  const {data,error}=await timing.measure("auth",()=>createClient(url,publishable,options).auth.getUser(token));
   if(error||!data.user)return {response:reply({error:"Invalid or expired session."},401)};
   const server=createClient(url,secret,options);
-  const member=await server.from("workspace_members").select("role").eq("user_id",data.user.id).maybeSingle();
+  return {server,userId:data.user.id};
+}
+async function authorize(request:NextRequest,timing:ServerTimings){
+  const identity=await verifyIdentity(request,timing);
+  if(identity.response)return {response:identity.response};
+  const server=identity.server!;
+  const member=await timing.measure("membership",()=>server.from("workspace_members").select("role").eq("user_id",identity.userId!).maybeSingle());
   if(member.error)return {response:reply({error:"Cannot verify workspace membership."},503)};
   if(member.data?.role!=="admin")return {response:reply({error:"Admin membership required."},403)};
   return {server};
@@ -80,21 +87,31 @@ function assemble(records:Row[],encounters:Row[],history:Row[],starred:unknown,c
   return {players:[...byId.values()],history:changes,categories:parseCategories(custom)};
 }
 const DIRECTORY_MISSING="Run staging migration 004_directory.sql first.";
-async function readDirectory(server:SupabaseClient):Promise<WorkspaceState>{
-  const directory=async()=>{
-    const rows:Row[]=[];
-    for(let offset=0;;offset+=1000){
-      const {data,error}=await server.rpc("celestial_directory").order("id",{ascending:true}).range(offset,offset+999);
-      if(error?.code==="PGRST202")throw new Error(DIRECTORY_MISSING);
-      if(error||!data)throw new Error("Unable to read directory.");
-      rows.push(...(data as Row[]));
-      if(data.length<1000)return rows;
-    }
-  };
-  const [records,categories]=await Promise.all([directory(),server.from("categories").select("starred,custom").eq("id","main").maybeSingle()]);
-  if(categories.error)throw new Error("Unable to read categories.");
-  const stars=new Set(Array.isArray(categories.data?.starred)?categories.data.starred:[]);
-  return {players:records.map(r=>({...blankPlayer(),uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),origin:str(r.origin),tags:str(r.tags),gameId:str(r.gameId),friend_status:str(r.friend_status),file:str(r.file),starred:stars.has(str(r.uid)),firstEncounter:str(r.first_encounter),lastEncounter:str(r.last_encounter),encounterCount:Number(r.encounter_count)||0,encounters:[],detailsLoaded:false})),history:[],activityLoaded:false,categories:parseCategories(categories.data?.custom)};
+const ADMIN_READ_MISSING="Run staging migration 005_fast_reads.sql first.";
+async function readDirectory(server:SupabaseClient,userId:string,timing:ServerTimings):Promise<WorkspaceState|null>{
+  const records:Row[]=[];
+  let starred:unknown,custom:unknown;
+  let dbMembership=0,dbDirectory=0,dbCategories=0;
+  for(let offset=0;;offset+=1000){
+    const {data,error}=await server.rpc("celestial_admin_directory",{p_user_id:userId,p_offset:offset});
+    if(error?.code==="PGRST202")throw new Error(ADMIN_READ_MISSING);
+    if(error||!data||typeof data!=="object")throw new Error("Unable to read directory.");
+    const page=data as Row;
+    if(page.allowed===false)return null;
+    if(page.allowed!==true||!Array.isArray(page.players)||page.players.length>1000)throw new Error("Invalid directory response.");
+    records.push(...page.players as Row[]);
+    dbMembership+=typeof page.membership_ms==="number"?page.membership_ms:0;
+    dbDirectory+=typeof page.directory_ms==="number"?page.directory_ms:0;
+    dbCategories+=typeof page.categories_ms==="number"?page.categories_ms:0;
+    starred=page.starred;
+    custom=page.custom;
+    if(page.players.length<1000)break;
+  }
+  timing.record("db_membership",dbMembership);
+  timing.record("db_directory",dbDirectory);
+  timing.record("db_categories",dbCategories);
+  const stars=new Set(Array.isArray(starred)?starred:[]);
+  return {players:records.map(r=>({...blankPlayer(),uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),origin:str(r.origin),tags:str(r.tags),gameId:str(r.gameId),friend_status:str(r.friend_status),file:str(r.file),starred:stars.has(str(r.uid)),firstEncounter:str(r.first_encounter),lastEncounter:str(r.last_encounter),encounterCount:Number(r.encounter_count)||0,encounters:[],detailsLoaded:false})),history:[],activityLoaded:false,categories:parseCategories(custom)};
 }
 async function readActivity(server:SupabaseClient):Promise<WorkspaceDelta>{
   const [records,encounters,history]=await Promise.all([
@@ -147,28 +164,43 @@ async function readCategoryDelta(server:SupabaseClient,id:string):Promise<Worksp
 }
 
 export async function GET(request:NextRequest){
+  const timing=new ServerTimings();
+  const response=await handleGet(request,timing);
+  return timing.finish(response);
+}
+async function handleGet(request:NextRequest,timing:ServerTimings){
   try{
-    const auth=await authorize(request);
+    const params=request.nextUrl.searchParams;
+    // The directory RPC verifies admin membership and reads the directory
+    // in the same DB call. Only a verified identity can reach this RPC.
+    if(!params.has("player")&&params.get("activity")!=="1"&&!params.has("search")){
+      const identity=await verifyIdentity(request,timing);
+      if(identity.response)return identity.response;
+      const state=await timing.measure("admin_directory",()=>readDirectory(identity.server!,identity.userId!,timing));
+      return state?reply(state):reply({error:"Admin membership required."},403);
+    }
+    const auth=await authorize(request,timing);
     if(auth.response)return auth.response;
     const server=auth.server!;
-    const params=request.nextUrl.searchParams;
     if(params.has("player")){
       const uid=params.get("player")??"";
       if(!/^\d{1,32}$/.test(uid))return reply({error:"Invalid UID."},400);
-      return reply(await readPlayerDelta(server,uid));
+      return reply(await timing.measure("profile",()=>readPlayerDelta(server,uid)));
     }
-    if(params.get("activity")==="1")return reply(await readActivity(server));
-    if(params.has("search")){
-      const query=(params.get("search")??"").trim();
-      if(!query||query.length>300)return reply({error:"Enter a search of 1–300 characters."},400);
-      return reply({uids:await searchNotes(server,query)});
-    }
-    return reply(await readDirectory(server));
-  }catch(e){return reply({error:e instanceof Error&&e.message===DIRECTORY_MISSING?DIRECTORY_MISSING:"Unable to load staging data."},503)}
+    if(params.get("activity")==="1")return reply(await timing.measure("activity",()=>readActivity(server)));
+    const query=(params.get("search")??"").trim();
+    if(!query||query.length>300)return reply({error:"Enter a search of 1–300 characters."},400);
+    return reply({uids:await timing.measure("note_search",()=>searchNotes(server,query))});
+  }catch(e){return reply({error:e instanceof Error&&[DIRECTORY_MISSING,ADMIN_READ_MISSING].includes(e.message)?e.message:"Unable to load staging data."},503)}
 }
 export async function POST(request:NextRequest){
+  const timing=new ServerTimings();
+  const response=await handlePost(request,timing);
+  return timing.finish(response);
+}
+async function handlePost(request:NextRequest,timing:ServerTimings){
   try{
-    const auth=await authorize(request);
+    const auth=await authorize(request,timing);
     if(auth.response)return auth.response;
     const server=auth.server!;
     let raw:unknown;
