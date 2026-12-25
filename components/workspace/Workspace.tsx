@@ -1,0 +1,86 @@
+"use client";
+
+import { useEffect, useMemo, useReducer, useState, type FormEvent } from "react";
+import { Sparkles, UsersRound, Star, History, Search, Sun, Moon, Plus, CalendarPlus, ChevronLeft, ChevronRight, ArrowLeft, Check, X, CalendarDays } from "lucide-react";
+import { initialWorkspace, reducer, relationships, formatDate, formatTime, anniversary, type Player, type Change, type EditablePlayer, type Relationship } from "@/lib/workspace/model";
+import styles from "./workspace.module.css";
+
+type View = "players" | "starred" | "activity" | "lookup";
+type Tab = "info" | "notes" | "encounters" | "history";
+type Filter = "all" | "friend" | "coop" | "traveler";
+const perPage = 6;
+const now = () => new Date().toISOString();
+
+function Badge({relationship}:{relationship:Relationship}) {
+  return <span className={styles.badge + " " + (relationship==="Friend"?styles.friend:relationship==="Co-op friend"?styles.coop:relationship==="Old friend"?styles.old:"")}>{relationship}</span>;
+}
+function Avatar({name,large=false}:{name:string;large?:boolean}) {
+  return <span className={styles.avatar + (large?" "+styles.large:"")}>{name.slice(0,2).toUpperCase()}</span>;
+}
+function Pager({total,page,setPage}:{total:number;page:number;setPage:(v:number)=>void}) {
+  const pages=Math.max(1,Math.ceil(total/perPage)); const current=Math.min(page,pages-1);
+  return <div className={styles.pager}><span>{total?current*perPage+1:0}–{Math.min((current+1)*perPage,total)} of {total}</span><div className={styles.actions}><button type="button" aria-label="Previous page" disabled={current===0} onClick={()=>setPage(current-1)}><ChevronLeft size={16}/></button><span>{current+1} / {pages}</span><button type="button" aria-label="Next page" disabled={current>=pages-1} onClick={()=>setPage(current+1)}><ChevronRight size={16}/></button></div></div>;
+}
+function Field({label,value,onChange,full=false,multiline=false}:{label:string;value:string;onChange:(v:string)=>void;full?:boolean;multiline?:boolean}) {
+  return <label className={styles.field+(full?" "+styles.full:"")}><span>{label}</span>{multiline?<textarea value={value} onChange={e=>onChange(e.target.value)}/>:<input value={value} onChange={e=>onChange(e.target.value)}/>}</label>;
+}
+function EventList({items,encounters=false}:{items:{timestamp:string;message:string}[];encounters?:boolean}) {
+  const [page,setPage]=useState(0);
+  const current=Math.min(page,Math.max(0,Math.ceil(items.length/perPage)-1));
+  return <>{items.length===0?<p className={styles.empty}>No entries yet.</p>:items.slice(current*perPage,(current+1)*perPage).map((h,i)=><div className={styles.event} key={h.timestamp+"-"+i}><span className={styles.eventIcon}>{encounters?<CalendarDays size={15}/>:<History size={15}/>}</span><div><b>{h.message}</b><small>{formatDate(h.timestamp)} · {formatTime(h.timestamp)} IST</small></div></div>)}{items.length>perPage&&<Pager total={items.length} page={current} setPage={setPage}/>}</>;
+}
+function Profile({player,history,onSave,onStar,onEncounter,onBack}:{player:Player;history:Change[];onSave:(patch:Partial<EditablePlayer>)=>void;onStar:()=>void;onEncounter:()=>void;onBack:()=>void}) {
+  const [tab,setTab]=useState<Tab>("info");
+  const [draft,setDraft]=useState<EditablePlayer>(player);
+  const [error,setError]=useState("");
+  const change=(key:keyof EditablePlayer,value:string)=>setDraft(d=>({...d,[key]:value}));
+  const save=(event:FormEvent)=>{event.preventDefault(); if(tab==="info"&&!draft.name.trim()){setError("Name is required.");return;} setError("");onSave(tab==="notes"?{note:draft.note,friendNote:draft.friendNote,privateNote:draft.privateNote}:{name:draft.name.trim(),nickname:draft.nickname,relationship:draft.relationship,origin:draft.origin,tags:draft.tags});};
+  const tabs: [Tab,string][]=[["info","Overview"],["notes","Notes"],["encounters","Encounters"],["history","History"]];
+  return <section className={styles.profile}>
+    <button type="button" className={styles.back} onClick={onBack}><ArrowLeft size={16}/> Players</button>
+    <div className={styles.profileHead}><Avatar name={player.name} large/><div className={styles.profileIdentity}><h2>{player.name}</h2><div className={styles.meta}><code>{player.uid}</code><Badge relationship={player.relationship}/></div></div><button type="button" aria-label={player.starred?"Unstar player":"Star player"} className={styles.star+(player.starred?" "+styles.starred:"")} onClick={onStar}><Star size={18}/></button></div>
+    <div className={styles.actions}><button type="button" className={styles.primary} onClick={()=>{onEncounter();setTab("encounters")}}><CalendarPlus size={16}/> Log encounter</button><button type="button" className={styles.secondary} onClick={()=>setTab("encounters")}><CalendarDays size={15}/> {player.encounters.length}</button></div>
+    <div className={styles.tabs} role="tablist" aria-label="Player details">{tabs.map(([id,label])=><button type="button" role="tab" aria-selected={tab===id} className={tab===id?styles.activeTab:""} onClick={()=>setTab(id)} key={id}>{label}</button>)}</div>
+    {tab==="info"&&<><div className={styles.stats}><div><small>First met</small><b>{formatDate(player.firstEncounter)}</b></div><div><small>Last encounter</small><b>{formatDate(player.encounters[0])}</b></div></div><form onSubmit={save}><div className={styles.fields}><Field label="Name" value={draft.name} onChange={v=>change("name",v)}/><Field label="Nickname" value={draft.nickname} onChange={v=>change("nickname",v)}/><label className={styles.field}><span>Relationship</span><select value={draft.relationship} onChange={e=>change("relationship",e.target.value)}>{relationships.map(r=><option key={r}>{r}</option>)}</select></label><Field label="Origin" value={draft.origin} onChange={v=>change("origin",v)}/><Field label="Tags" value={draft.tags} onChange={v=>change("tags",v)} full/></div><div className={styles.save}><button className={styles.primary} type="submit"><Check size={15}/> Save changes</button></div></form></>}
+    {tab==="notes"&&<form onSubmit={save}><div className={styles.fields}><Field label="Public note" value={draft.note} onChange={v=>change("note",v)} full multiline/><Field label="Friends note" value={draft.friendNote} onChange={v=>change("friendNote",v)} full multiline/><Field label="Private note" value={draft.privateNote} onChange={v=>change("privateNote",v)} full multiline/></div><div className={styles.save}><button className={styles.primary} type="submit"><Check size={15}/> Save notes</button></div></form>}
+    {tab==="encounters"&&<><div className={styles.stats}><div><small>Encounters</small><b>{player.encounters.length}</b></div><div><small>Anniversary</small><b>{anniversary(player.firstEncounter)}</b></div></div><EventList key="encounters" encounters items={player.encounters.map((timestamp,i)=>({timestamp,message:i===player.encounters.length-1?"First encounter":"Encounter recorded"}))}/></>}
+    {tab==="history"&&<EventList key="history" items={history}/>}
+    {error&&<p role="alert" className={styles.error}>{error}</p>}
+  </section>
+}
+
+function AddPlayer({players,onAdd,onClose,onSelect}:{players:Player[];onAdd:(uid:string,name:string,relationship:Relationship)=>void;onClose:()=>void;onSelect:(uid:string)=>void}) {
+  const [uid,setUid]=useState("");const [name,setName]=useState("");const [rel,setRel]=useState<Relationship>("Traveler");const [error,setError]=useState("");
+  const submit=(event:FormEvent)=>{event.preventDefault();if(!/^\d+$/.test(uid.trim())||!name.trim()){setError("Enter a numeric UID and a name.");return;}if(players.some(p=>p.uid===uid.trim())){setError("UID already exists.");return;}onAdd(uid.trim(),name.trim(),rel);};
+  return <div className={styles.overlay} onClick={e=>{if(e.target===e.currentTarget)onClose()}}><section className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className={styles.modalHead}><h2 id="modal-title">Add player</h2><button type="button" className={styles.icon} aria-label="Close" onClick={onClose}><X size={18}/></button></div><form onSubmit={submit}><div className={styles.fields}><label className={styles.field+" "+styles.full}><span>UID</span><input autoFocus inputMode="numeric" required value={uid} onChange={e=>{setUid(e.target.value.replace(/\D/g,""));setError("")}} placeholder="880123456"/></label><Field label="Name" value={name} onChange={setName} full/><label className={styles.field+" "+styles.full}><span>Relationship</span><select value={rel} onChange={e=>setRel(e.target.value as Relationship)}>{relationships.map(r=><option key={r}>{r}</option>)}</select></label></div><p className={styles.muted}>First encounter uses the current date and time.</p>{error&&<p className={styles.error} role="alert">{error} {players.some(p=>p.uid===uid)&&<button type="button" className={styles.secondary} onClick={()=>onSelect(uid)}>Open profile</button>}</p>}<div className={styles.save}><button type="button" className={styles.secondary} onClick={onClose}>Cancel</button><button type="submit" className={styles.primary}><Plus size={16}/> Add player</button></div></form></section></div>;
+}
+
+export default function Workspace() {
+  const [state,dispatch]=useReducer(reducer,undefined,initialWorkspace);
+  const [view,setView]=useState<View>("players");const [theme,setTheme]=useState<"dark"|"light">("dark");
+  const [selected,setSelected]=useState("880123456");const [mobileProfile,setMobileProfile]=useState(false);
+  const [query,setQuery]=useState("");const [filter,setFilter]=useState<Filter>("all");const [sort,setSort]=useState("recent");const [page,setPage]=useState(0);
+  const [adding,setAdding]=useState(false);const [toast,setToast]=useState("");const [lookup,setLookup]=useState("");
+  useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setAdding(true)}if(e.key==="Escape")setAdding(false)};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[]);
+  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(""),2400);return()=>clearTimeout(timer)},[toast]);
+  const base=useMemo(()=>state.players.filter(p=>view!=="starred"||p.starred),[state.players,view]);
+  const display=useMemo(()=>{const q=query.toLowerCase().trim();return base.filter(p=>(!q||[p.uid,p.name,p.nickname,p.tags,p.origin,p.note].some(v=>v.toLowerCase().includes(q)))&&(filter==="all"||filter==="friend"&&["Friend","Old friend"].includes(p.relationship)||filter==="coop"&&p.relationship==="Co-op friend"||filter==="traveler"&&p.relationship==="Traveler")).sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):sort==="first"?Date.parse(a.firstEncounter)-Date.parse(b.firstEncounter):Date.parse(b.encounters[0])-Date.parse(a.encounters[0]));},[base,query,filter,sort]);
+  const current=Math.min(page,Math.max(0,Math.ceil(display.length/perPage)-1));
+  const player=state.players.find(p=>p.uid===selected);
+  const select=(uid:string)=>{setSelected(uid);setMobileProfile(true);setAdding(false);if(view==="activity"||view==="lookup")setView("players")};
+  const navigate=(next:View)=>{setView(next);setQuery("");setFilter("all");setPage(0);setMobileProfile(false);if(next==="starred"&&!player?.starred)setSelected(state.players.find(p=>p.starred)?.uid||"")};
+  const star=(uid:string)=>{dispatch({type:"star",uid,timestamp:now()});setToast("Star updated")};
+  const lookupPlayer=state.players.find(p=>p.uid===lookup);
+  const navs=[{id:"players" as const,label:"Players",Icon:UsersRound},{id:"starred" as const,label:"Starred",Icon:Star},{id:"activity" as const,label:"Activity",Icon:History},{id:"lookup" as const,label:"Lookup",Icon:Search}];
+  const tabs:[Filter,string,number][]=[["all","All",base.length],["friend","Friends",base.filter(p=>["Friend","Old friend"].includes(p.relationship)).length],["coop","Co-op",base.filter(p=>p.relationship==="Co-op friend").length],["traveler","Travelers",base.filter(p=>p.relationship==="Traveler").length]];
+  return <div className={styles.root} data-theme={theme}><div className={styles.shell}><nav className={styles.rail} aria-label="Archive navigation"><div className={styles.logo}><Sparkles size={21}/></div>{navs.map(({id,label,Icon})=><button key={id} type="button" aria-current={view===id?"page":undefined} className={view===id?styles.activeNav:""} onClick={()=>navigate(id)}><Icon size={20}/><span>{label}</span></button>)}<span className={styles.spacer}/><button type="button" onClick={()=>setTheme(t=>t==="dark"?"light":"dark")} aria-label="Switch appearance">{theme==="dark"?<Sun size={20}/>:<Moon size={20}/>}<span>Theme</span></button></nav>
+    <main className={styles.main}><header className={styles.top}><div className={styles.brand}><b>Celestial</b><span>Archive / Admin</span></div><div className={styles.actions}><span className={styles.demo}>Development · sample data</span><button type="button" className={styles.icon} onClick={()=>setTheme(t=>t==="dark"?"light":"dark")} aria-label="Switch appearance">{theme==="dark"?<Sun size={18}/>:<Moon size={18}/>}</button><button type="button" className={styles.primary} onClick={()=>setAdding(true)}><Plus size={17}/> Add player <kbd>Ctrl K</kbd></button></div></header>
+    {(view==="players"||view==="starred")&&<div className={styles.workspace+(mobileProfile?" "+styles.showProfile:"")}><section className={styles.registry}><div className={styles.heading}><h1>{view==="starred"?"Starred":"Players"}</h1><p>{base.length} travelers</p></div><div className={styles.tools}><label className={styles.search}><Search size={16}/><input aria-label="Search players" placeholder="Search name, UID, tags…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></label><select aria-label="Sort players" value={sort} onChange={e=>{setSort(e.target.value);setPage(0)}}><option value="recent">Last seen</option><option value="name">Name A–Z</option><option value="first">First met</option></select></div><div className={styles.filters}>{tabs.map(([id,label,count])=><button key={id} type="button" aria-pressed={id===filter} className={id===filter?styles.activeFilter:""} onClick={()=>{setFilter(id);setPage(0)}}>{label} <small>{count}</small></button>)}</div><div className={styles.table}><div className={styles.tableHead}><span>Player / UID</span><span>Relationship</span><span/></div>{display.slice(current*perPage,(current+1)*perPage).map(p=><div className={styles.row+(p.uid===selected?" "+styles.selected:"")} key={p.uid}><button type="button" className={styles.person} onClick={()=>select(p.uid)}><Avatar name={p.name}/><span><b>{p.name}</b><code>{p.uid}</code></span></button><Badge relationship={p.relationship}/><button type="button" onClick={()=>star(p.uid)} aria-label={(p.starred?"Unstar ":"Star ")+p.name} className={styles.star+(p.starred?" "+styles.starred:"")}><Star size={17}/></button></div>)}{!display.length&&<p className={styles.empty}>No matching players.</p>}<Pager total={display.length} page={current} setPage={setPage}/></div></section>
+    {player?<Profile key={player.uid} player={player} history={state.history.filter(h=>h.uid===player.uid)} onBack={()=>setMobileProfile(false)} onStar={()=>star(player.uid)} onSave={patch=>{dispatch({type:"edit",uid:player.uid,patch,timestamp:now()});setToast("Changes saved")}} onEncounter={()=>{dispatch({type:"encounter",uid:player.uid,timestamp:now()});setToast("Encounter logged")}}/>:<section className={styles.profile}><p className={styles.empty}>Select a player.</p></section>}</div>}
+    {view==="activity"&&<section className={styles.single}><div className={styles.heading}><h1>Activity</h1><p>Recent archive changes</p></div><EventList items={state.history.map(h=>({...h,message:h.name+" · "+h.message}))}/></section>}
+    {view==="lookup"&&<section className={styles.single}><div className={styles.lookup}><Sparkles size={36}/><h1>Celestial Archive</h1><p className={styles.muted}>Find a traveler by UID</p><label className={styles.search}><Search size={16}/><input aria-label="Player UID" placeholder="Enter UID" inputMode="numeric" value={lookup} onChange={e=>setLookup(e.target.value.replace(/\D/g,""))}/></label>{!lookup?<p className={styles.muted}>Try 880123456</p>:lookupPlayer?<div className={styles.result}><div className={styles.person}><Avatar name={lookupPlayer.name}/><span><b>{lookupPlayer.name}</b><code>{lookupPlayer.uid}</code></span></div><p>First encounter · {formatDate(lookupPlayer.firstEncounter)}</p>{lookupPlayer.note&&<p>{lookupPlayer.note}</p>}</div>:<p className={styles.muted}>No traveler found.</p>}</div></section>}
+    <footer className={styles.footer}><span>Demo workspace</span><span>Local session · No database connection</span></footer></main></div>
+    {adding&&<AddPlayer players={state.players} onClose={()=>setAdding(false)} onSelect={select} onAdd={(uid,name,relationship)=>{dispatch({type:"add",uid,name,relationship,timestamp:now()});setView("players");setQuery("");setFilter("all");setPage(0);select(uid);setToast("Player added")}}/>}
+    {toast&&<div role="status" className={styles.toast}><Check size={16}/>{toast}</div>}
+  </div>;
+}
