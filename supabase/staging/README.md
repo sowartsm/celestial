@@ -1,0 +1,17 @@
+# Celestial 2.0 staging database
+
+**For a new, disposable staging Supabase project only.** Do not run 001_schema.sql against the existing Celestial production database. It has a guard that aborts if any of the target tables already exists. No production migration has been approved or applied.
+
+The supplied schema preserves the current nemesam columns (including gameId, dob, friend_status, file, and three note visibility fields). The staging UID column is unique and non-null because the production integrity check reported 764 distinct UIDs across 764 rows. The database row ID is the relationship key for encounters and history. Categories use the existing text-array UID list and JSONB custom categories shape; confirm the actual array element type before production migration.
+
+Encounter timestamps must be backed by user input or a valid source filename. Do not substitute created_at for a historical encounter. There are 48 missing filenames; they remain undated until the user logs an encounter or supplies a known timestamp.
+
+All data tables start with row-level security enabled and browser roles denied. A future authenticated server API will validate Supabase Auth identity and the role in workspace_members, select only fields permitted for that role, and never return admin history or private notes to friends/public. Service keys must stay server-side, and legacy routes must not be connected to this staging database. 
+   
+Player history captures full before/after database rows. Deleting players will be implemented as soft deletion; normal API grants deny hard deletes. Existing data/history import and category history are future work. Do not put production data or credentials in GitHub.
+
+## Setup
+1. Create a separate Supabase project named celestial-v2-staging (or use a confirmed empty test project).
+2. Open that staging project's SQL Editor, copy 001_schema.sql, and execute it once.
+3. Verify that the six application tables exist and RLS is enabled.
+4. Do not import production records yet. Add test data and configure staging authentication only after the next code milestone.
