@@ -15,3 +15,7 @@ Player history captures full before/after database rows. Deleting players will b
 2. Open that staging project's SQL Editor, copy 001_schema.sql, and execute it once.
 3. Verify that the six application tables exist and RLS is enabled.
 4. Do not import production records yet. Add test data and configure staging authentication only after the next code milestone.
+
+## 009: access levels
+
+Apply 009_friend_access.sql after 008. Admins use the existing workspace; friends authenticate through /workspace/connect or /friends and can read every active player's UID, name, nickname, public note and friends note. The public home page performs exact UID lookups only and returns UID, name and public note. Archived records, private notes and history are never returned by either read-only endpoint. Create a test account under Supabase Authentication, then enroll its email from the admin shield button. Revoke membership to deny subsequent authenticated requests. The legacy APIs are disabled on v2 and the historical public backups have been moved outside the web root. The original Git history is not rewritten.

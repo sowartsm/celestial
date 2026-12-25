@@ -1,0 +1,45 @@
+"use client";
+import {useEffect,useMemo,useState} from "react";
+import {Sparkles,Search,LogOut,Sun,Moon,RefreshCw,Copy,ArrowLeft,ChevronLeft,ChevronRight,UsersRound} from "lucide-react";
+import {filterFriendEntries,type FriendDirectory,type FriendProfile} from "@/lib/workspace/friendAccess";
+import {useWorkspaceTheme} from "./useWorkspaceTheme";
+import {copyText} from "./interactions";
+import styles from "./workspace.module.css";
+export default function FriendWorkspace({initial,loadDirectory,loadProfile,signOut}:{initial:FriendDirectory;loadDirectory:()=>Promise<FriendDirectory>;loadProfile:(uid:string)=>Promise<FriendProfile>;signOut:()=>void}){
+  const [theme,toggleTheme]=useWorkspaceTheme();
+  const [directory,setDirectory]=useState(initial.players);
+  const [sort,setSort]=useState("name");const [query,setQuery]=useState("");const [selected,setSelected]=useState("");
+  const [profile,setProfile]=useState<FriendProfile|null>(null);const [error,setError]=useState("");
+  const [loading,setLoading]=useState(false);const [refreshing,setRefreshing]=useState(false);const [page,setPage]=useState(0);
+  const [epoch,setEpoch]=useState(0);const [copied,setCopied]=useState(false);
+  const display=useMemo(()=>filterFriendEntries(directory,query).sort((a,b)=>sort==="uid"?a.uid.localeCompare(b.uid,"en",{numeric:true}):sort==="name-desc"?b.name.localeCompare(a.name):a.name.localeCompare(b.name)),[directory,query,sort]);
+  const pages=Math.max(1,Math.ceil(display.length/12)),current=Math.min(page,pages-1);
+  useEffect(()=>{
+    setProfile(null);if(!selected)return;setError("");
+    let active=true;setLoading(true);
+    void loadProfile(selected).then(p=>{if(active)setProfile(p)}).catch(e=>{if(active){setError(e instanceof Error?e.message:"Unable to open profile.");setProfile(null)}}).finally(()=>{if(active)setLoading(false)});
+    return()=>{active=false};
+  },[selected,epoch,loadProfile]);
+  function open(uid:string){if(uid===selected)return;setProfile(null);setSelected(uid);setCopied(false);}
+  async function refresh(){
+    if(refreshing)return;setRefreshing(true);setError("");setProfile(null);setSelected("");setLoading(false);
+    try{const next=await loadDirectory();setDirectory(next.players);setEpoch(n=>n+1);}
+    catch(e){setDirectory([]);setSelected("");setLoading(false);setError(e instanceof Error?e.message:"Unable to refresh players.");}
+    finally{setRefreshing(false);}
+  }
+  async function copy(uid:string){try{await copyText(uid);setCopied(true)}catch{setError("Clipboard unavailable. Select and copy the UID.")}}
+  return <main className={styles.root+" "+styles.friendRoot} data-theme={theme}>
+    <header className={styles.top}><div className={styles.brand}><Sparkles size={20}/><b>Celestial</b><span>Friend access</span></div><div className={styles.actions}><button className={styles.icon} type="button" aria-label="Refresh players" title="Refresh players" disabled={refreshing} onClick={()=>void refresh()}><RefreshCw size={17}/></button><button className={styles.icon} type="button" aria-label="Switch theme" onClick={toggleTheme}>{theme==="dark"?<Sun size={17}/>:<Moon size={17}/>}</button><button className={styles.secondary} type="button" onClick={signOut}><LogOut size={15}/> Sign out</button></div></header>
+    <div className={styles.friendWorkspace+(selected?" "+styles.friendSelected:"")}>
+      <section className={styles.friendDirectory}><div className={styles.sectionHead}><h2>Players</h2><small>{display.length} results</small></div><label className={styles.search}><Search size={16}/><input aria-label="Search players" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="Search UID, name, nickname…"/></label><div className={styles.advancedTools}><select aria-label="Sort players" value={sort} onChange={e=>{setSort(e.target.value);setPage(0)}}><option value="name">Name A–Z</option><option value="name-desc">Name Z–A</option><option value="uid">UID</option></select></div>
+      {refreshing?<p className={styles.muted}>Refreshing…</p>:!display.length?<p className={styles.empty}>{directory.length?"No matching players.":"No active players."}</p>:<div className={styles.friendRows}>{display.slice(current*12,(current+1)*12).map(p=><button key={p.uid} type="button" className={styles.friendRow+(selected===p.uid?" "+styles.friendRowSelected:"")} onClick={()=>open(p.uid)}><span className={styles.avatar}>{p.name.slice(0,2).toUpperCase()}</span><span><b>{p.name||"Unnamed player"}</b><small>{p.uid}{p.nickname?" · "+p.nickname:""}</small></span></button>)}</div>}
+      {pages>1&&<div className={styles.pager}><span>{current*12+1}–{Math.min((current+1)*12,display.length)} of {display.length}</span><div className={styles.actions}><button type="button" aria-label="Previous page" disabled={current===0} onClick={()=>setPage(current-1)}><ChevronLeft size={16}/></button><span>{current+1} / {pages}</span><button type="button" aria-label="Next page" disabled={current>=pages-1} onClick={()=>setPage(current+1)}><ChevronRight size={16}/></button></div></div>}
+      {!selected&&error&&<p role="alert" className={styles.error}>{error}</p>}
+      </section>
+      <section className={styles.friendDetail}><button type="button" className={styles.friendBack+" "+styles.secondary} onClick={()=>{setSelected("");setProfile(null);setLoading(false)}}><ArrowLeft size={16}/> Players</button>
+      {error&&selected?<p role="alert" className={styles.error}>{error}</p>:loading||refreshing?<p className={styles.muted}>Loading profile…</p>:profile?<><div className={styles.profileHead}><span className={styles.avatar+" "+styles.large}>{profile.name.slice(0,2).toUpperCase()}</span><div className={styles.profileIdentity}><h2>{profile.name||"Unnamed player"}</h2><button type="button" className={styles.uidCopy} onClick={()=>void copy(profile.uid)}><code>{profile.uid}</code><Copy size={14}/>{copied?" Copied":""}</button></div></div>
+      <dl className={styles.detailGrid}><div><dt>Nickname</dt><dd>{profile.nickname||"—"}</dd></div></dl><div className={styles.summarySection}><h3>Public note</h3><p className={styles.friendNote}>{profile.note||"No public note."}</p></div><div className={styles.summarySection}><h3>Friends note</h3><p className={styles.friendNote}>{profile.friendNote||"No friends note."}</p></div></>:<div className={styles.blankProfile}><UsersRound size={30}/><p>Select a player.</p></div>}
+      </section>
+    </div>
+  </main>;
+}
