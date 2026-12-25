@@ -5,6 +5,7 @@ import { CheckCircle2, Database, LockKeyhole, LogOut, Sparkles } from "lucide-re
 import Workspace from "./Workspace";
 import type { Action, WorkspaceState } from "@/lib/workspace/model";
 import styles from "./workspace.module.css";
+import { useWorkspaceTheme } from "./useWorkspaceTheme";
 
 type Connection = { role: "admin"; players: number; encounters: number; history: number };
 const url = process.env.NEXT_PUBLIC_CELESTIAL_STAGING_URL;
@@ -18,7 +19,7 @@ export default function StagingConnect() {
   const [result, setResult] = useState<Connection | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [theme, setTheme] = useState<"dark"|"light">("dark");
+  const [theme,toggleTheme] = useWorkspaceTheme();
 
   async function connect(event: FormEvent) {
     event.preventDefault();
@@ -74,9 +75,9 @@ export default function StagingConnect() {
   }
   if(workspace)return <Workspace live={{initial:workspace,mutate:requestWorkspace,signOut}}/>;
   return <main className={styles.root} data-theme={theme}>
-    <header className={styles.top}><div className={styles.brand}><Sparkles size={20}/><b>Celestial</b><span>Staging connection</span></div><button type="button" className={styles.secondary} onClick={()=>setTheme(t=>t==="dark"?"light":"dark")}>Switch theme</button></header>
+    <header className={styles.top}><div className={styles.brand}><Sparkles size={20}/><b>Celestial</b><span>Staging connection</span></div><button type="button" className={styles.secondary} onClick={toggleTheme}>Switch theme</button></header>
     <section className={styles.single}>
-      <div style={{maxWidth:440,margin:"42px auto",background:"var(--panel)",border:"1px solid var(--edge)",borderRadius:14,padding:24}}>
+      <div className={styles.connectCard}>
         <div className={styles.heading}><h1>Staging access</h1><p>Verify authentication and database connectivity.</p></div>
         {result?<><div className={styles.actions} style={{color:"var(--green)",marginBottom:16}}><CheckCircle2 size={22}/> Authenticated as admin</div><div className={styles.stats}><div><small>Players</small><b>{result.players}</b></div><div><small>Encounters</small><b>{result.encounters}</b></div><div><small>History entries</small><b>{result.history}</b></div><div><small>Database</small><b>Connected</b></div></div>{error&&<p role="alert" className={styles.error}>{error}</p>}<div className={styles.actions}><button type="button" disabled={busy} onClick={openWorkspace} className={styles.primary}>{busy?"Opening…":"Open staging workspace"}</button><button type="button" disabled={busy} onClick={signOut} className={styles.secondary}><LogOut size={16}/> Sign out</button></div></>:<form onSubmit={connect}><div className={styles.fields}><label className={styles.field+" "+styles.full}><span>Email</span><input type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label className={styles.field+" "+styles.full}><span>Password</span><input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label></div>{error&&<p role="alert" className={styles.error}>{error}</p>}<div className={styles.save}><button type="submit" disabled={busy} className={styles.primary}><LockKeyhole size={16}/>{busy?"Connecting…":"Connect as admin"}</button></div></form>}
         <div className={styles.muted} style={{display:"flex",alignItems:"center",gap:8,marginTop:18}}><Database size={15}/> Session stays in this tab · Staging data</div>
