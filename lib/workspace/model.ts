@@ -28,7 +28,7 @@ export type EditablePlayer = {
 export type Player = EditablePlayer & {
   uid: string; firstEncounter: string; encounters: string[]; starred: boolean;
   // Directory entries intentionally omit note bodies and encounter/history details.
-  detailsLoaded?: boolean; lastEncounter?: string; encounterCount?: number;
+  detailsLoaded?: boolean; lastEncounter?: string; encounterCount?: number; archivedAt?:string;
 };
 export type Change = { uid: string; name: string; timestamp: string; message: string };
 export type Category={id:string;label:string;uids:string[]};
@@ -39,11 +39,16 @@ export type CategoryAction=
   | {type:"category-member";id:string;uid:string;member:boolean;timestamp:string};
 export type WorkspaceState = { players: Player[]; history: Change[]; categories: Category[]; activityLoaded?:boolean };
 export function latestEncounter(player:Player):string{return player.detailsLoaded===false?player.lastEncounter??"":player.encounters[0]??"";}
-export type Action = CategoryAction
+export type BatchOperation="archive"|"restore"|"star"|"unstar"|"category-add"|"tag-add"|"tag-toggle"|"relationship"|"relationship-toggle"|"origin";
+export type BatchAction={type:"batch";uids:string[];operation:BatchOperation;value?:string;timestamp:string};
+export function actionTouchesPlayer(a:Action,uid:string){return a.type==="batch"?a.uids.includes(uid):"uid" in a&&a.uid===uid;}
+export const pipeValues=(value:string)=>value.split("|").map(v=>v.trim()).filter(Boolean);
+export type Action = CategoryAction | BatchAction
   | { type: "add"; uid: string; name: string; relationship: Relationship; timestamp: string }
   | { type: "edit"; uid: string; patch: Partial<EditablePlayer>; timestamp: string }
   | { type: "star"; uid: string; timestamp: string }
-  | { type: "encounter"; uid: string; timestamp: string; manual?: boolean };
+  | { type: "encounter"; uid: string; timestamp: string; manual?: boolean }
+  | {type:"correct-encounter";uid:string;timestamp:string;previous:string;occurredAt:string};
 export function blankPlayer(): EditablePlayer {
   return { name: "", nickname: "", relationship: "Traveler", origin: "", tags: "", note: "", friendNote: "", privateNote: "", gameId:"", dob:"", friend_status:"", file:"" };
 }
@@ -88,6 +93,31 @@ export function categoryLabelTaken(categories:Category[], label:string, exceptId
   return categories.some(c=>c.id!==exceptId&&c.label.trim().toLowerCase()===label.trim().toLowerCase());
 }
 export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
+  if(action.type==="batch"){
+    const uids=new Set(action.uids),op=action.operation,value=action.value??"";
+    if(!uids.size||uids.size>1000||state.players.filter(p=>uids.has(p.uid)&&(op==="restore"?!!p.archivedAt:!p.archivedAt)).length!==uids.size)return state;
+    if(op==="category-add"){
+      if(!state.categories.some(c=>c.id===value))return state;
+      return {...state,categories:state.categories.map(c=>c.id===value?{...c,uids:[...new Set([...c.uids,...uids])]}:c)};
+    }
+    const changes:Change[]=[];
+    const players=state.players.map(p=>{
+      if(!uids.has(p.uid))return p;
+      let next=p;
+      if(op==="archive"||op==="restore")next={...p,archivedAt:op==="archive"?action.timestamp:""};
+      else if(op==="star"||op==="unstar")next={...p,starred:op==="star"};
+      else if(op==="tag-add"||op==="tag-toggle"){
+        const has=pipeValues(p.tags).includes(value);
+        if(has&&op==="tag-add")return p;
+        next={...p,tags:has?p.tags.split("|").filter(t=>t.trim()!==value).join("|"):[p.tags,value].filter(Boolean).join("|")};
+      }else if(op==="relationship"||op==="relationship-toggle")next={...p,relationship:op==="relationship-toggle"&&p.relationship===value?"":value};
+      else if(op==="origin")next={...p,origin:value};
+      const messages=op==="archive"?["Player archived"]:op==="restore"?["Player restored"]:fieldChanges(p,next);
+      changes.push(...messages.map(message=>({uid:p.uid,name:p.name,timestamp:action.timestamp,message})));
+      return next;
+    });
+    return {...state,players,history:[...changes,...state.history]};
+  }
   if(action.type==="category-create"||action.type==="category-rename"){
     const label=action.label.trim();
     if(!label||label.length>80||categoryLabelTaken(state.categories,label,action.type==="category-rename"?action.id:undefined))return state;
@@ -107,7 +137,7 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     return { ...state,players:[player,...state.players], history:[{uid:player.uid,name:player.name,timestamp:action.timestamp,message:"Player added"},...state.history] };
   }
   const old = state.players.find(p => p.uid === action.uid);
-  if (!old) return state;
+  if (!old || old.archivedAt) return state;
   let player = old;
   let messages: string[] = [];
   if (action.type === "star") {
@@ -118,6 +148,11 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     const encounters=[action.timestamp,...old.encounters].sort((a,b)=>Date.parse(b)-Date.parse(a));
     player = {...old, encounters, firstEncounter:encounters[encounters.length-1]};
     messages = ["Encounter recorded"];
+  } else if(action.type==="correct-encounter"){
+    if(old.detailsLoaded===false||!old.encounters.length||Date.parse(old.firstEncounter)!==Date.parse(action.previous))return state;
+    const encounters=[...old.encounters];encounters[encounters.length-1]=action.occurredAt;encounters.sort((a,b)=>Date.parse(b)-Date.parse(a));
+    player={...old,encounters,firstEncounter:encounters[encounters.length-1]};
+    messages=["First encounter corrected: "+formatDate(action.previous)+" → "+formatDate(action.occurredAt)];
   } else if (action.type === "edit") {
     if(old.detailsLoaded===false)return state;
     const patch = {...action.patch};

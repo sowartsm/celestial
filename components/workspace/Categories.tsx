@@ -13,6 +13,7 @@ function categoryId(){
 
 export function CategoryManager({categories,players,onAction,onOpen,busy}:ActionProps&{players:Player[];onOpen:(id:string)=>void}){
   const [label,setLabel]=useState("");
+  const [memberUid,setMemberUid]=useState<Record<string,string>>({});
   const [editing,setEditing]=useState<string|null>(null);
   const [rename,setRename]=useState("");
   const [remove,setRemove]=useState<string|null>(null);
@@ -55,6 +56,7 @@ export function CategoryManager({categories,players,onAction,onOpen,busy}:Action
             <button type="button" className={styles.categoryOpen} onClick={()=>onOpen(category.id)} disabled={disabled}><span className={styles.categoryIcon}><Folder size={18}/></span><span><b>{category.label}</b><small>{category.uids.filter(uid=>playerSet.has(uid)).length} players</small></span><ChevronRight size={17}/></button>
             <div className={styles.actions}><button type="button" className={styles.icon} title="Rename category" aria-label={"Rename "+category.label} disabled={disabled} onClick={()=>{setRename(category.label);setEditing(category.id);setRemove(null);setError("")}}><Pencil size={16}/></button><button type="button" className={styles.icon} title="Delete category" aria-label={"Delete "+category.label} disabled={disabled} onClick={()=>{setRemove(category.id);setError("")}}><Trash2 size={16}/></button></div>
           </>}
+          {editing!==category.id&&<details className={styles.categoryMemberDetails}><summary>Manage members</summary><div className={styles.advancedTools}><input className={styles.bulkInput} aria-label={"UID to add to "+category.label} inputMode="numeric" value={memberUid[category.id]??""} onChange={e=>setMemberUid(current=>({...current,[category.id]:e.target.value.replace(/\D/g,"")}))} placeholder="Player UID"/><button type="button" className={styles.secondary} disabled={disabled||!playerSet.has(memberUid[category.id]??"")||category.uids.includes(memberUid[category.id]??"")} onClick={async()=>{if(await submit({type:"category-member",id:category.id,uid:memberUid[category.id],member:true,timestamp:now()}))setMemberUid(current=>({...current,[category.id]:""}))}}>Add</button></div><div className={styles.categoryChips}>{category.uids.filter(uid=>playerSet.has(uid)).map(uid=><span key={uid} className={styles.categoryChip}>{players.find(p=>p.uid===uid)?.name||uid}<button type="button" disabled={disabled} aria-label={"Remove "+uid} onClick={()=>void submit({type:"category-member",id:category.id,uid,member:false,timestamp:now()})}><X size={13}/></button></span>)}</div></details>}
           {remove===category.id&&<div className={styles.categoryConfirm}><p>Delete “{category.label}”? No player records will be deleted.</p><div className={styles.actions}><button type="button" className={styles.secondary} disabled={disabled} onClick={()=>setRemove(null)}>Cancel</button><button type="button" className={styles.danger} disabled={disabled} onClick={async()=>{if(await submit({type:"category-delete",id:category.id,timestamp:now()}))setRemove(null)}}>Delete category</button></div></div>}
         </div>)}
       </div>

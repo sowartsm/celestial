@@ -411,3 +411,16 @@
 .refreshAction{display:inline-flex;align-items:center;gap:5px;color:var(--muted)!important;font-size:11px!important;border-radius:4px;padding:2px 4px;white-space:nowrap}
 .refreshAction:hover:not(:disabled){color:var(--accent)!important}
 @media(max-width:420px){.footerActions{gap:4px}.refreshAction{font-size:10px!important}.footer{gap:3px}}
+
+/* Compact opt-in management controls. */
+.advancedTools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 8px;color:var(--muted);font-size:12px}
+.advancedTools select,.bulkInput{min-width:0;max-width:100%;border:1px solid var(--edge);background:var(--panel);color:var(--text);border-radius:7px;padding:7px 9px;font:inherit}
+.bulkInput{flex:1;min-width:110px}
+.checkLabel{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px}
+.checkLabel input,.person input[type=checkbox]{accent-color:var(--accent);flex:none;width:16px;height:16px;margin:0 4px 0 0}
+.advancedTools button{white-space:nowrap}
+@media(max-width:780px){.advancedTools{gap:5px}.advancedTools select{flex:1 1 110px}.advancedTools button{font-size:11px}.checkLabel{font-size:11px}.person input[type=checkbox]{width:15px;height:15px;margin-right:2px}}
+
+.categoryMemberDetails{grid-column:1/-1;width:100%;padding:6px 0;color:var(--muted)}.categoryMemberDetails summary{cursor:pointer;margin-bottom:7px}
+
+@media(max-width:780px){.tools{flex-wrap:wrap}.rail button{min-width:0}.rail button span{font-size:10px}.categoryMemberDetails{flex-basis:100%}.personText{min-width:0}}

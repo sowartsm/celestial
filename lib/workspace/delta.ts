@@ -5,7 +5,8 @@ export type WorkspaceDelta =
   | { kind:"player"; player:Player; history:Change[] }
   | { kind:"star"; uid:string; starred:boolean }
   | { kind:"category"; id:string; category:Category|null }
-  | { kind:"activity"; history:Change[] };
+  | { kind:"activity"; history:Change[] }
+  | {kind:"batch";players:Player[];category?:Category;invalidateHistory:boolean};
 
 function mergeHistory(existing:Change[],incoming:Change[],uid:string):Change[]{
   // Both lists are already sorted newest first. Replace only this player's
@@ -30,6 +31,18 @@ export function mergeWorkspaceDelta(state:WorkspaceState,delta:WorkspaceDelta):W
       const exists=state.players.some(p=>p.uid===player.uid);
       return {...state,players:exists?state.players.map(p=>p.uid===player.uid?player:p):[player,...state.players],
         history:mergeHistory(state.history,delta.history,player.uid)};
+    }
+    case "batch":{
+      if(!Array.isArray(delta.players)||delta.players.some(p=>!p||typeof p.uid!=="string"||p.detailsLoaded!==false))throw new Error("Invalid batch response.");
+      const updates=new Map(delta.players.map(p=>[p.uid,p]));
+      const players=state.players.map(p=>{
+        const next=updates.get(p.uid);
+        if(!next)return p;
+        updates.delete(p.uid);
+        return delta.invalidateHistory?next:{...p,starred:next.starred,archivedAt:next.archivedAt};
+      });
+      const category=delta.category;
+      return {...state,players:[...players,...updates.values()],categories:category?state.categories.map(c=>c.id===category.id?category:c):state.categories,activityLoaded:delta.invalidateHistory?false:state.activityLoaded};
     }
     case "activity":{
       if(!Array.isArray(delta.history))throw new Error("Invalid activity response.");

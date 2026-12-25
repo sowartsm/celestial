@@ -36,7 +36,7 @@ const fields=editableFields;
 const labels=fieldLabels;
 type Row=Record<string,unknown>;
 const str=textValue;
-const PLAYER_COLUMNS="id,uid,name,nickname,relationship,origin,tags,note,friendNote,privateNote,gameId,dob,friend_status,file";
+const PLAYER_COLUMNS="id,uid,name,nickname,relationship,origin,tags,note,friendNote,privateNote,gameId,dob,friend_status,file,deleted_at";
 const rel=(v:unknown):v is string=>typeof v==="string"&&v.length<=500;
 
 // Page through PostgREST instead of silently truncating at its default row limit.
@@ -60,7 +60,7 @@ function assemble(records:Row[],encounters:Row[],history:Row[],starred:unknown,c
   for(const r of records){
     const p:Player={uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),
       origin:str(r.origin),tags:str(r.tags),note:str(r.note),friendNote:str(r.friendNote),privateNote:str(r.privateNote),gameId:str(r.gameId),dob:str(r.dob),friend_status:str(r.friend_status),file:str(r.file),
-      starred:stars.has(str(r.uid)),firstEncounter:"",encounters:[],detailsLoaded:true};
+      starred:stars.has(str(r.uid)),firstEncounter:"",encounters:[],detailsLoaded:true,archivedAt:str(r.deleted_at)};
     byId.set(String(r.id),p);
   }
   const changes:Change[]=[];
@@ -81,19 +81,21 @@ function assemble(records:Row[],encounters:Row[],history:Row[],starred:unknown,c
     const before=(h.before_value??{}) as Row, after=(h.after_value??{}) as Row;
     const timestamp=str(h.changed_at);
     const messages=h.action==="insert"?["Player added"]:fieldChanges(before,after);
+    if(h.action!=="insert"&&!!before.deleted_at!==!!after.deleted_at)messages.push(after.deleted_at?"Player archived":"Player restored");
+    if(typeof before.encounter_corrected==="string"&&typeof after.encounter_corrected==="string")messages.push("First encounter corrected: "+formatDate(before.encounter_corrected)+" "+formatTime(before.encounter_corrected)+" → "+formatDate(after.encounter_corrected)+" "+formatTime(after.encounter_corrected)+" IST");
     for(const message of messages)changes.push({uid:p.uid,name:str(after.name)||p.name,timestamp,message});
   }
   changes.sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp));
   return {players:[...byId.values()],history:changes,categories:parseCategories(custom)};
 }
 const DIRECTORY_MISSING="Run staging migration 004_directory.sql first.";
-const ADMIN_READ_MISSING="Run staging migration 005_fast_reads.sql first.";
+const ADMIN_READ_MISSING="Run staging migration 007_workspace_parity.sql first.";
 async function readDirectory(server:SupabaseClient,userId:string,timing:ServerTimings):Promise<WorkspaceState|null>{
   const records:Row[]=[];
   let starred:unknown,custom:unknown;
   let dbMembership=0,dbDirectory=0,dbCategories=0;
   for(let offset=0;;offset+=1000){
-    const {data,error}=await server.rpc("celestial_admin_directory",{p_user_id:userId,p_offset:offset});
+    const {data,error}=await server.rpc("celestial_admin_directory_v2",{p_user_id:userId,p_offset:offset});
     if(error?.code==="PGRST202")throw new Error(ADMIN_READ_MISSING);
     if(error||!data||typeof data!=="object")throw new Error("Unable to read directory.");
     const page=data as Row;
@@ -110,12 +112,16 @@ async function readDirectory(server:SupabaseClient,userId:string,timing:ServerTi
   timing.record("db_membership",dbMembership);
   timing.record("db_directory",dbDirectory);
   timing.record("db_categories",dbCategories);
-  const stars=new Set(Array.isArray(starred)?starred:[]);
-  return {players:records.map(r=>({...blankPlayer(),uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),origin:str(r.origin),tags:str(r.tags),gameId:str(r.gameId),friend_status:str(r.friend_status),file:str(r.file),starred:stars.has(str(r.uid)),firstEncounter:str(r.first_encounter),lastEncounter:str(r.last_encounter),encounterCount:Number(r.encounter_count)||0,encounters:[],detailsLoaded:false})),history:[],activityLoaded:false,categories:parseCategories(custom)};
+  return {players:directoryPlayers(records,starred),history:[],activityLoaded:false,categories:parseCategories(custom)};
 }
+function directoryPlayers(records:Row[],starred:unknown):Player[]{
+  const stars=new Set(Array.isArray(starred)?starred:[]);
+  return records.map(r=>({...blankPlayer(),uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),origin:str(r.origin),tags:str(r.tags),gameId:str(r.gameId),friend_status:str(r.friend_status),file:str(r.file),starred:stars.has(str(r.uid)),firstEncounter:str(r.first_encounter),lastEncounter:str(r.last_encounter),encounterCount:Number(r.encounter_count)||0,encounters:[],detailsLoaded:false,archivedAt:str(r.deleted_at)}));
+}
+
 async function readActivity(server:SupabaseClient):Promise<WorkspaceDelta>{
   const [records,encounters,history]=await Promise.all([
-    readRows(server,"nemesam","id,uid,name",true),
+    readRows(server,"nemesam","id,uid,name"),
     readRows(server,"encounters","id,player_id,occurred_at,created_at,source"),
     readRows(server,"player_history","id,player_id,changed_at,action,before_value,after_value"),
   ]);
@@ -124,8 +130,8 @@ async function readActivity(server:SupabaseClient):Promise<WorkspaceDelta>{
 async function searchNotes(server:SupabaseClient,query:string):Promise<string[]>{
   const uids:string[]=[];
   for(let offset=0;;offset+=500){
-    const {data,error}=await server.rpc("celestial_search_notes",{p_query:query}).order("uid",{ascending:true}).range(offset,offset+499);
-    if(error?.code==="PGRST202")throw new Error(DIRECTORY_MISSING);
+    const {data,error}=await server.rpc("celestial_search_admin_notes",{p_query:query}).order("uid",{ascending:true}).range(offset,offset+499);
+    if(error?.code==="PGRST202")throw new Error(ADMIN_READ_MISSING);
     if(error||!data)throw new Error("Unable to search notes.");
     uids.push(...(data as Row[]).map(r=>str(r.uid)));
     if(data.length<500)return uids;
@@ -135,7 +141,7 @@ async function searchNotes(server:SupabaseClient,query:string):Promise<string[]>
 async function readPlayerDelta(server:SupabaseClient,uid:string,knownRecord?:Row):Promise<WorkspaceDelta>{
   let record=knownRecord;
   if(!record){
-    const result=await server.from("nemesam").select(PLAYER_COLUMNS).eq("uid",uid).is("deleted_at",null).maybeSingle();
+    const result=await server.from("nemesam").select(PLAYER_COLUMNS).eq("uid",uid).maybeSingle();
     if(result.error||!result.data)throw new Error("Unable to read affected player.");
     record=result.data as unknown as Row;
   }
@@ -207,6 +213,20 @@ async function handlePost(request:NextRequest,timing:ServerTimings){
     try{raw=await request.json()}catch{return reply({error:"Invalid request."},400)}
     if(!raw||typeof raw!=="object"||Array.isArray(raw))return reply({error:"Invalid request."},400);
     const a=raw as Row;
+    if(a.type==="batch"){
+      const operations=["archive","restore","star","unstar","category-add","tag-add","tag-toggle","relationship","relationship-toggle","origin"];
+      if(typeof a.operation!=="string"||!operations.includes(a.operation)||!Array.isArray(a.uids)||!a.uids.length||a.uids.length>1000||a.uids.some(u=>typeof u!=="string"||!/^\d{1,32}$/.test(u))||new Set(a.uids).size!==a.uids.length)return reply({error:"Invalid selected players."},400);
+      const op=a.operation;
+      const value=typeof a.value==="string"?a.value.trim():"";
+      if(["category-add","tag-add","tag-toggle","relationship","relationship-toggle","origin"].includes(op)&&(!value||value.length>(op==="category-add"?128:500)|| (op.startsWith("tag-")&&value.includes("|"))))return reply({error:"Enter a valid value."},400);
+      const {data,error}=await timing.measure("batch",()=>server.rpc("celestial_workspace_batch",{p_uids:a.uids,p_operation:op,p_value:value}));
+      if(error?.code==="PGRST202")return reply({error:ADMIN_READ_MISSING},503);
+      if(error)return reply({error:"Batch update failed. Refresh to verify the selected players."},503);
+      if(!data||!Array.isArray(data.players)||data.players.length!==a.uids.length)return reply({error:"Batch saved, but confirmation failed. Refresh to verify."},503);
+      const category=parseCategories(data.category?[data.category]:[])[0];
+      const delta:WorkspaceDelta={kind:"batch",players:directoryPlayers(data.players,data.starred),category,invalidateHistory:!["star","unstar","category-add"].includes(op)};
+      return reply(delta);
+    }
     if(["category-create","category-rename","category-delete","category-member"].includes(String(a.type))){
       if(typeof a.id!=="string"||!a.id.trim()||a.id.length>128)return reply({error:"Invalid category."},400);
       const type=String(a.type);
@@ -224,6 +244,15 @@ async function handlePost(request:NextRequest,timing:ServerTimings){
     }
     if(typeof a.uid!=="string"||!/^\d{1,32}$/.test(a.uid))return reply({error:"Enter a valid numeric UID."},400);
     const uid=a.uid;
+    if(a.type==="correct-encounter"){
+      const previous=typeof a.previous==="string"?new Date(a.previous):null;
+      const next=typeof a.occurredAt==="string"?new Date(a.occurredAt):null;
+      if(!previous||!next||!Number.isFinite(previous.getTime())||!Number.isFinite(next.getTime())||next.getTime()>Date.now())return reply({error:"Choose a valid past date and time."},400);
+      const {error}=await server.rpc("celestial_correct_first_encounter",{p_uid:uid,p_previous:previous.toISOString(),p_next:next.toISOString()});
+      if(error?.code==="PGRST202")return reply({error:ADMIN_READ_MISSING},503);
+      if(error)return reply({error:"Encounter changed or correction failed. Refresh to verify."},503);
+      try{return reply(await readPlayerDelta(server,uid))}catch{return reply({error:"Correction saved, but confirmation failed. Refresh to verify."},503)}
+    }
     if(a.type==="star"){
       // The database function validates the active player and locks the
       // category row; no separate player read is necessary.
