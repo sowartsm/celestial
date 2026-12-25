@@ -8,7 +8,6 @@ import CategoryBar from "@/components/CategoryBar";
 import SortControls from "@/components/SortControls";
 import { PlayerModal } from "@/components/PlayerCard";
 
-const ADMIN_PASSWORD = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || "larry78";
 
 const toTitleCase = (str: string) =>
   str.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
@@ -53,43 +52,12 @@ function RelBadge({ rel }: { rel?: string }) {
 }
 
 // ─── Login Gate ───────────────────────────────────────────────────────────────
-function LoginGate({ onLogin }: { onLogin: (pw: string) => void }) {
-  const [pw, setPw] = useState("");
-  const [error, setError] = useState(false);
-  const attempt = () => {
-    if (pw === ADMIN_PASSWORD) { onLogin(pw); }
-    else { setError(true); setTimeout(() => setError(false), 1500); }
-  };
-  return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <div className="glass-gold rounded-2xl p-10 w-full max-w-sm text-center"
-        style={{ border: "1px solid rgba(200,169,110,0.3)" }}>
-        <div className="mb-6">
-          <div className="divider-gold w-24 mx-auto mb-4" />
-          <h1 className="font-display text-2xl tracking-widest mb-1" style={{ color: "var(--lav-300)" }}>
-            Admin Access
-          </h1>
-          <p className="text-xs tracking-widest uppercase" style={{ color: "rgba(196,181,253,0.35)" }}>
-            Restricted Area
-          </p>
-          <div className="divider-gold w-24 mx-auto mt-4" />
-        </div>
-        <input type="password" value={pw} onChange={(e) => setPw(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && attempt()}
-          placeholder="Enter password" className="edit-input text-center mb-4 py-3"
-          style={{ borderColor: error ? "rgba(248,113,113,0.6)" : undefined, fontSize: "1rem" }} />
-        {error && <p className="text-xs mb-3" style={{ color: "rgba(248,113,113,0.8)" }}>Incorrect password</p>}
-        <button className="btn-gold w-full py-3" onClick={attempt}>Enter</button>
-        <div className="mt-6">
-          <a href="/" className="text-xs" style={{ color: "rgba(196,181,253,0.35)" }}>← Back to Registry</a>
-        </div>
-      </div>
-    </div>
-  );
+function LoginGate(_props: { onLogin: (pw: string) => void }) {
+  return <div className="min-h-screen flex items-center justify-center px-4"><div className="glass-gold rounded-2xl p-8 max-w-sm text-center"><h1 className="text-xl mb-3">Legacy access disabled in v2</h1><p className="text-sm mb-5">This development branch uses demo data while secure server-side authorization is rebuilt.</p><a href="/workspace" className="btn-gold px-4 py-2">Open development workspace</a></div></div>;
 }
 
 // ─── Search Box ───────────────────────────────────────────────────────────────
-function AdminSearchBox({ value, onValueChange, inputRef }: { value: string; onValueChange: (v: string) => void; inputRef?: React.RefObject<HTMLInputElement> }) {
+function AdminSearchBox({ value, onValueChange, inputRef }: { value: string; onValueChange: (v: string) => void; inputRef?: React.RefObject<HTMLInputElement | null> }) {
   return (
     <div className="relative flex items-center w-full max-w-md">
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
