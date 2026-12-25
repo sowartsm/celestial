@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef, useId, useSyncExternalStore, type FormEvent } from "react";
-import { Sparkles, UsersRound, Star, History, Search, Sun, Moon, Plus, CalendarPlus, ChevronLeft, ChevronRight, ArrowLeft, Check, X, CalendarDays, LogOut, Pencil, Copy, Folder } from "lucide-react";
+import { Sparkles, UsersRound, Star, History, Search, Sun, Moon, Plus, CalendarPlus, ChevronLeft, ChevronRight, ArrowLeft, Check, X, CalendarDays, LogOut, Pencil, Copy, Folder, RefreshCw } from "lucide-react";
 import { initialWorkspace, reducer, relationships, relationshipGroup, relationshipLabel, editableFields, validDateOnly, formatDate, formatTime, anniversary, type Player, type Change, type EditablePlayer, type Relationship, type WorkspaceState, type Action, type Category, type CategoryAction } from "@/lib/workspace/model";
 import styles from "./workspace.module.css";
 import { useWorkspaceTheme } from "./useWorkspaceTheme";
 import ProfileResize from "./ProfileResize";
 import { CategoryManager, CategoryMembership } from "./Categories";
 import { BackgroundSaveQueue } from "@/lib/workspace/saveQueue";
+import { mergeWorkspaceDelta, type WorkspaceDelta } from "@/lib/workspace/delta";
 import { copyText, nextPlayerIndex } from "./interactions";
 
 type View = "players" | "starred" | "categories" | "activity" | "lookup";
@@ -92,13 +93,13 @@ function AddPlayer({players,onAdd,onClose,onSelect}:{players:Player[];onAdd:(uid
   return <div className={styles.overlay} onClick={e=>{if(e.target===e.currentTarget)onClose()}}><section className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className={styles.modalHead}><h2 id="modal-title">Add player</h2><button type="button" className={styles.icon} aria-label="Close" onClick={onClose}><X size={18}/></button></div><form onSubmit={submit}><div className={styles.fields}><label className={styles.field+" "+styles.full}><span>UID</span><input autoFocus inputMode="numeric" required value={uid} onChange={e=>{setUid(e.target.value.replace(/\D/g,""));setError("")}} placeholder="880123456"/></label><Field label="Name" value={name} onChange={setName} full/><label className={styles.field+" "+styles.full}><span>Relationship</span><select value={rel} onChange={e=>setRel(e.target.value as Relationship)}>{relationships.map(r=><option key={r}>{r}</option>)}</select></label></div><p className={styles.muted}>First encounter uses the current date and time.</p>{error&&<p className={styles.error} role="alert">{error} {players.some(p=>p.uid===uid)&&<button type="button" className={styles.secondary} onClick={()=>onSelect(uid)}>Open profile</button>}</p>}<div className={styles.save}><button type="button" className={styles.secondary} onClick={onClose}>Cancel</button><button type="submit" className={styles.primary}><Plus size={16}/> Add player</button></div></form></section></div>;
 }
 
-type LiveWorkspace = { initial: WorkspaceState; mutate: (action: Action) => Promise<WorkspaceState>; reload: () => Promise<WorkspaceState>; signOut: () => void };
+type LiveWorkspace = { initial: WorkspaceState; mutate: (action: Action) => Promise<WorkspaceDelta>; reload: () => Promise<WorkspaceState>; signOut: () => void };
 export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
-  const [queue]=useState(()=>new BackgroundSaveQueue(live?.initial??initialWorkspace(),(state:WorkspaceState,action:Action)=>{
+  const [queue]=useState(()=>new BackgroundSaveQueue<WorkspaceState,Action,WorkspaceDelta>(live?.initial??initialWorkspace(),(state:WorkspaceState,action:Action)=>{
     const next=reducer(state,action);
     // Live starring is persisted in categories, not in player-history snapshots.
     return live&&action.type==="star"&&next!==state?{...next,history:state.history}:next;
-  },live?{mutate:live.mutate,reload:live.reload}:undefined));
+  },live?{mutate:live.mutate,merge:mergeWorkspaceDelta,reload:live.reload}:undefined));
   const save=useSyncExternalStore(queue.subscribe,queue.getSnapshot,queue.getSnapshot);
   const state=save.visible;
   const saving=save.pending.length>0&&!save.problem;
@@ -106,6 +107,14 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
   const workspaceRef=useRef<HTMLDivElement|null>(null);
   const keyboardFocus=useRef(false);
   const [failure,setFailure]=useState("");
+  const [syncing,setSyncing]=useState(false);
+  async function syncRegistry(){
+    if(syncing||saving||blocked)return;
+    setSyncing(true);setFailure("");
+    try{if(await queue.sync())setToast("Registry refreshed");else setToast("Refresh skipped while saving");}
+    catch(error){setFailure(error instanceof Error?error.message:"Unable to refresh registry.");}
+    finally{setSyncing(false);}
+  }
   async function apply(action:Action, message:string) {
     if(blocked)return false;
     setFailure("");
@@ -198,7 +207,7 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
     {view==="categories"&&<CategoryManager categories={state.categories} players={state.players} onAction={categoryAction} onOpen={openCategory} busy={blocked}/>}
     {view==="activity"&&<section className={styles.single}><div className={styles.heading}><p>Recent archive changes</p></div><EventList items={state.history.map(h=>({...h,message:h.name+" · "+h.message}))}/></section>}
     {view==="lookup"&&<section className={styles.single}><div className={styles.lookup}><Sparkles size={36}/><h1>Celestial Archive</h1><p className={styles.muted}>Find a traveler by UID</p><label className={styles.search}><Search size={16}/><input aria-label="Player UID" placeholder="Enter UID" inputMode="numeric" value={lookup} onChange={e=>setLookup(e.target.value.replace(/\D/g,""))}/></label>{!lookup?<p className={styles.muted}>{live?"Enter a recorded UID":"Try 880123456"}</p>:lookupPlayer?<div className={styles.result}><div className={styles.person}><Avatar name={lookupPlayer.name}/><span><b>{lookupPlayer.name}</b><UIDCopy uid={lookupPlayer.uid} onCopy={copyUid}/></span></div><p>First encounter · {formatDate(lookupPlayer.firstEncounter)}</p>{lookupPlayer.note&&<p>{lookupPlayer.note}</p>}</div>:<p className={styles.muted}>No traveler found.</p>}</div></section>}
-    <footer className={styles.footer}><span>{live?"Staging workspace":"Sample workspace"}</span><span className={styles.connection} role="status" aria-live="polite"><i data-connected={!!live&&!blocked&&!saving} data-saving={saving} aria-hidden="true"/>{blocked?"Save paused":saving?"Saving "+save.pending.length+(save.pending.length===1?" change…":" changes…"):live?"All changes saved":"Local demo"}</span></footer></main></div>
+    <footer className={styles.footer}><span>{live?"Staging workspace":"Sample workspace"}</span><div className={styles.footerActions}>{live&&<button type="button" className={styles.refreshAction} disabled={saving||blocked||syncing} onClick={()=>void syncRegistry()} title="Fetch changes from the database" aria-label="Refresh registry"><RefreshCw size={12}/>{syncing?"Refreshing…":"Refresh"}</button>}<span className={styles.connection} role="status" aria-live="polite"><i data-connected={!!live&&!blocked&&!saving} data-saving={saving} aria-hidden="true"/>{blocked?"Save paused":saving?"Saving "+save.pending.length+(save.pending.length===1?" change…":" changes…"):live?"All changes saved":"Local demo"}</span></div></footer></main></div>
     {adding&&<AddPlayer players={state.players} onClose={()=>setAdding(false)} onSelect={select} onAdd={async(uid,name,relationship)=>{if(await apply({type:"add",uid,name,relationship,timestamp:now()},"Player added")){setView("players");setQuery("");setCategoryFilter("");setFilter("all");setPage(0);select(uid)}}}/>}
     {failure&&<div role="alert" className={styles.toast}><span>{failure}</span><button type="button" aria-label="Dismiss error" onClick={()=>setFailure("")}><X size={16}/></button></div>}
     {toast&&!failure&&<div role="status" className={styles.toast}><Check size={16}/>{toast}</div>}

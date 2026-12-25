@@ -4,19 +4,19 @@
 export type PendingSave<A>={id:number;action:A;description:string};
 type SaveProblem<A>={failed:PendingSave<A>;message:string;refreshing:boolean;refreshed:boolean;refreshError?:string};
 export type SaveSnapshot<S,A>={confirmed:S;visible:S;pending:PendingSave<A>[];problem:SaveProblem<A>|null};
-export type SaveTransport<S,A>={mutate:(action:A)=>Promise<S>;reload:()=>Promise<S>};
+export type SaveTransport<S,A,D>={mutate:(action:A)=>Promise<D>;merge:(confirmed:S,delta:D)=>S;reload:()=>Promise<S>};
 
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:"Unable to save changes.";
 
-export class BackgroundSaveQueue<S,A>{
+export class BackgroundSaveQueue<S,A,D=S>{
   private snapshot:SaveSnapshot<S,A>;
   private readonly listeners=new Set<()=>void>();
   private running=false;
   private nextId=0;
   private readonly reduce:(state:S,action:A)=>S;
-  private readonly transport?:SaveTransport<S,A>;
+  private readonly transport?:SaveTransport<S,A,D>;
 
-  constructor(initial:S,reduce:(state:S,action:A)=>S,transport?:SaveTransport<S,A>){
+  constructor(initial:S,reduce:(state:S,action:A)=>S,transport?:SaveTransport<S,A,D>){
     this.reduce=reduce;this.transport=transport;
     this.snapshot={confirmed:initial,visible:initial,pending:[],problem:null};
   }
@@ -53,7 +53,8 @@ export class BackgroundSaveQueue<S,A>{
       while(this.snapshot.pending.length&&!this.snapshot.problem){
         const item=this.snapshot.pending[0];
         try{
-          const confirmed=await this.transport.mutate(item.action);
+          const delta=await this.transport.mutate(item.action);
+          const confirmed=this.transport.merge(this.snapshot.confirmed,delta);
           // Preserve any edits queued while this write was in flight.
           this.publish(confirmed,this.snapshot.pending.filter(x=>x.id!==item.id),null);
         }catch(e){
@@ -70,6 +71,17 @@ export class BackgroundSaveQueue<S,A>{
       if(this.snapshot.pending.length&&!this.snapshot.problem)void this.pump();
     }
   }
+
+  // Optional explicit refresh. Never overwrite a newer confirmed snapshot or
+  // interrupt work the user queued while the GET request was in flight.
+  sync=async():Promise<boolean>=>{
+    const start=this.snapshot;
+    if(!this.transport||this.running||start.pending.length||start.problem)return false;
+    const confirmed=await this.transport.reload();
+    if(this.snapshot!==start)return false;
+    this.publish(confirmed,[],null);
+    return true;
+  };
 
   refresh=async()=>{
     const problem=this.snapshot.problem;

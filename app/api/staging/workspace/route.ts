@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { parseCategories, editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
 
+import type { WorkspaceDelta } from "@/lib/workspace/delta";
+
 export const dynamic = "force-dynamic";
 function reply(body: object, status = 200) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store, private" } });
@@ -32,26 +34,21 @@ const rel=(v:unknown):v is string=>typeof v==="string"&&v.length<=500;
 
 // Page through PostgREST instead of silently truncating at its default row limit.
 // The staging dataset is small; detail/history on demand is a later scaling step.
-async function readRows(server:SupabaseClient, table:string, columns:string, active=false):Promise<Row[]>{
+async function readRows(server:SupabaseClient, table:string, columns:string, active=false, playerId?:string|number):Promise<Row[]>{
   const rows:Row[]=[];
   for(let offset=0;;offset+=500){
     let query=server.from(table).select(columns).order("id",{ascending:true});
     if(active)query=query.is("deleted_at",null);
+    if(playerId!==undefined)query=query.eq("player_id",playerId);
     const {data,error}=await query.range(offset,offset+499);
     if(error||!data)throw new Error("Unable to read staging records.");
     rows.push(...(data as unknown as Row[]));
     if(data.length<500)return rows;
   }
 }
-async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
-  const [records,encounters,history,categories]=await Promise.all([
-    readRows(server,"nemesam",PLAYER_COLUMNS,true),
-    readRows(server,"encounters","id,player_id,occurred_at,created_at,source"),
-    readRows(server,"player_history","id,player_id,changed_at,action,before_value,after_value"),
-    server.from("categories").select("starred,custom").eq("id","main").maybeSingle(),
-  ]);
-  if(categories.error)throw new Error("Unable to read starred players.");
-  const stars=new Set<string>(categories.data?.starred??[]);
+// Shared mapping keeps initial loads and individual-player confirmations identical.
+function assemble(records:Row[],encounters:Row[],history:Row[],starred:unknown,custom:unknown):WorkspaceState{
+  const stars=new Set<string>(Array.isArray(starred)?starred.filter((v):v is string=>typeof v==="string"):[]);
   const byId=new Map<string,Player>();
   for(const r of records){
     const p:Player={uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),
@@ -80,7 +77,48 @@ async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
     for(const message of messages)changes.push({uid:p.uid,name:str(after.name)||p.name,timestamp,message});
   }
   changes.sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp));
-  return {players:[...byId.values()],history:changes,categories:parseCategories(categories.data?.custom)};
+  return {players:[...byId.values()],history:changes,categories:parseCategories(custom)};
+}
+async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
+  const [records,encounters,history,categories]=await Promise.all([
+    readRows(server,"nemesam",PLAYER_COLUMNS,true),
+    readRows(server,"encounters","id,player_id,occurred_at,created_at,source"),
+    readRows(server,"player_history","id,player_id,changed_at,action,before_value,after_value"),
+    server.from("categories").select("starred,custom").eq("id","main").maybeSingle(),
+  ]);
+  if(categories.error)throw new Error("Unable to read categories.");
+  return assemble(records,encounters,history,categories.data?.starred,categories.data?.custom);
+}
+
+async function readPlayerDelta(server:SupabaseClient,uid:string,knownRecord?:Row):Promise<WorkspaceDelta>{
+  let record=knownRecord;
+  if(!record){
+    const result=await server.from("nemesam").select(PLAYER_COLUMNS).eq("uid",uid).is("deleted_at",null).maybeSingle();
+    if(result.error||!result.data)throw new Error("Unable to read affected player.");
+    record=result.data as unknown as Row;
+  }
+  const id=record.id;
+  if(typeof id!=="number"&&typeof id!=="string")throw new Error("Invalid player identity.");
+  const [encounters,history,categories]=await Promise.all([
+    readRows(server,"encounters","id,player_id,occurred_at,created_at,source",false,id),
+    readRows(server,"player_history","id,player_id,changed_at,action,before_value,after_value",false,id),
+    server.from("categories").select("starred").eq("id","main").maybeSingle(),
+  ]);
+  if(categories.error)throw new Error("Unable to read starred players.");
+  const state=assemble([record],encounters,history,categories.data?.starred,[]);
+  return {kind:"player",player:state.players[0],history:state.history};
+}
+
+async function readStarDelta(server:SupabaseClient,uid:string):Promise<WorkspaceDelta>{
+  const result=await server.from("categories").select("starred").eq("id","main").maybeSingle();
+  if(result.error)throw new Error("Unable to confirm star.");
+  const starred=result.data?.starred;
+  return {kind:"star",uid,starred:Array.isArray(starred)&&starred.includes(uid)};
+}
+async function readCategoryDelta(server:SupabaseClient,id:string):Promise<WorkspaceDelta>{
+  const result=await server.from("categories").select("custom").eq("id","main").maybeSingle();
+  if(result.error)throw new Error("Unable to confirm category.");
+  return {kind:"category",id,category:parseCategories(result.data?.custom).find(c=>c.id===id)??null};
 }
 
 export async function GET(request:NextRequest){
@@ -112,20 +150,34 @@ export async function POST(request:NextRequest){
         if(result.error.code==="P0002")return reply({error:"Category or player not found."},404);
         return reply({error:"Unable to update category."},503);
       }
-      try{return reply(await readWorkspace(server))}catch{return reply({error:"Category saved, but refresh failed. Reopen the workspace to verify."},503)}
+      try{return reply(await readCategoryDelta(server,a.id))}catch{return reply({error:"Category saved, but confirmation failed. Refresh to verify."},503)}
     }
     if(typeof a.uid!=="string"||!/^\d{1,32}$/.test(a.uid))return reply({error:"Enter a valid numeric UID."},400);
     const uid=a.uid;
+    if(a.type==="star"){
+      // The database function validates the active player and locks the
+      // category row; no separate player read is necessary.
+      const result=await server.rpc("celestial_toggle_star",{p_uid:uid});
+      if(result.error){
+        if(result.error.code==="PGRST202")return reply({error:"Run staging migration 002_workspace.sql first."},503);
+        if(result.error.message==="Player not found")return reply({error:"Player not found."},404);
+        return reply({error:"Unable to update star."},503);
+      }
+      try{return reply(await readStarDelta(server,uid))}
+      catch{return reply({error:"Star saved, but confirmation failed. Refresh before repeating the change."},503)}
+    }
+    let confirmedRecord:Row|undefined;
     if(a.type==="add"){
       if(typeof a.name!=="string"||!a.name.trim()||a.name.length>200||!rel(a.relationship))return reply({error:"Enter a valid name and relationship."},400);
       const result=await server.rpc("celestial_add_player",{p_uid:uid,p_name:a.name.trim(),p_relationship:a.relationship});
       if(result.error)return reply({error:result.error.code==="23505"?"UID already exists.":result.error.code==="PGRST202"?"Run staging migration 002_workspace.sql first.":"Unable to add player."},result.error.code==="23505"?409:503);
     }else{
-      if(!["edit","star","encounter"].includes(String(a.type)))return reply({error:"Unsupported action."},400);
+      if(!["edit","encounter"].includes(String(a.type)))return reply({error:"Unsupported action."},400);
       const player=await server.from("nemesam").select(PLAYER_COLUMNS).eq("uid",uid).is("deleted_at",null).maybeSingle();
       if(player.error)return reply({error:"Unable to verify player."},503);
       if(!player.data)return reply({error:"Player not found."},404);
       const playerId=(player.data as unknown as {id:number|string}).id;
+      confirmedRecord=player.data as unknown as Row;
       if(a.type==="edit"){
         if(!a.patch||typeof a.patch!=="object"||Array.isArray(a.patch))return reply({error:"Invalid changes."},400);
         const patch=a.patch as Row;
@@ -141,21 +193,21 @@ export async function POST(request:NextRequest){
           updates[k]=k==="dob"&&!value?null:value;
         }
         if(Object.keys(updates).length){
-          const result=await server.from("nemesam").update(updates).eq("id",playerId).is("deleted_at",null);
+          const result=await server.from("nemesam").update(updates).eq("id",playerId).is("deleted_at",null).select(PLAYER_COLUMNS).maybeSingle();
           if(result.error)return reply({error:"Unable to save changes."},503);
+          if(!result.data)return reply({error:"Player not found."},404);
+          confirmedRecord=result.data as unknown as Row;
         }
       }else if(a.type==="encounter"){
         const date=typeof a.timestamp==="string"?new Date(a.timestamp):null;
         if(a.manual===true&&(!date||!Number.isFinite(date.getTime())||date.getTime()>Date.now()))return reply({error:"Choose a valid past date and time."},400);
         const result=await server.from("encounters").insert({player_id:playerId,source:"manual",...(a.manual===true&&date?{occurred_at:date.toISOString()}:{})});
         if(result.error)return reply({error:"Unable to log encounter."},503);
-      }else{
-        const result=await server.rpc("celestial_toggle_star",{p_uid:uid});
-        if(result.error)return reply({error:result.error.code==="PGRST202"?"Run staging migration 002_workspace.sql first.":"Unable to update star."},503);
       }
     }
-    // A write may already have committed if this refresh fails. Do not promise rollback.
-    try{return reply(await readWorkspace(server))}
-    catch{return reply({error:"Saved, but refresh failed. Sign out and back in to verify before trying again."},503)}
+    // Never scan the whole registry after a write. Read only the affected data.
+    // The write may already have committed if this confirmation fails.
+    try{return reply(await readPlayerDelta(server,uid,confirmedRecord))}
+    catch{return reply({error:"Saved, but confirmation failed. Refresh to verify before repeating the change."},503)}
   }catch{return reply({error:"Staging request failed. Reopen the workspace to verify before retrying."},503)}
 }

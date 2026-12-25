@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { CheckCircle2, Database, LockKeyhole, LogOut, Sparkles } from "lucide-react";
 import Workspace from "./Workspace";
 import type { Action, WorkspaceState } from "@/lib/workspace/model";
+import type { WorkspaceDelta } from "@/lib/workspace/delta";
 import styles from "./workspace.module.css";
 import { useWorkspaceTheme } from "./useWorkspaceTheme";
 
@@ -55,7 +56,9 @@ export default function StagingConnect() {
     setWorkspace(null); setResult(null); setError(""); setPassword("");
   }
 
-  async function requestWorkspace(action?: Action): Promise<WorkspaceState> {
+  async function requestWorkspace():Promise<WorkspaceState>;
+  async function requestWorkspace(action:Action):Promise<WorkspaceDelta>;
+  async function requestWorkspace(action?:Action):Promise<WorkspaceState|WorkspaceDelta> {
     const session = (await client.current?.auth.getSession())?.data.session;
     if (!session) throw new Error("Session expired. Sign out and sign in again.");
     const controller=new AbortController();
@@ -68,7 +71,7 @@ export default function StagingConnect() {
       });
       const data=await response.json();
       if(!response.ok)throw new Error(data.error||"Staging request failed.");
-      return data as WorkspaceState;
+      return data as WorkspaceState|WorkspaceDelta;
     }catch(error){
       if(controller.signal.aborted)throw new Error("Request timed out. Its final database result is not confirmed.");
       throw error;

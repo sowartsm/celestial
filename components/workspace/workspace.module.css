@@ -406,3 +406,8 @@
 .saveProblem p{margin-top:3px;color:var(--muted);font-size:12px}
 .saveProblem>.actions{justify-content:flex-end}
 @media(max-width:780px){.saveProblem{flex-direction:column;gap:6px;padding:9px 12px}.saveProblem>.actions{justify-content:flex-start}.saveProblem .primary,.saveProblem .secondary{min-height:36px}}
+
+.footerActions{display:flex;align-items:center;gap:12px;min-width:0}
+.refreshAction{display:inline-flex;align-items:center;gap:5px;color:var(--muted)!important;font-size:11px!important;border-radius:4px;padding:2px 4px;white-space:nowrap}
+.refreshAction:hover:not(:disabled){color:var(--accent)!important}
+@media(max-width:420px){.footerActions{gap:4px}.refreshAction{font-size:10px!important}.footer{gap:3px}}
