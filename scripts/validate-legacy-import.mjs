@@ -31,7 +31,7 @@ export function legacyEncounter(file){
   return {status:"valid",timestamp:instant.toISOString()};
 }
 
-export function validateLegacyRows(rows,expectedPlayers=764){
+export function validateLegacyRows(rows,expectedPlayers=765){
   const issues=[],players=[],categories=[],uids=new Set(),ids=new Set();
   const fail=(line,message)=>issues.push("CSV row "+line+": "+message);
   for(let i=0;i<rows.length;i++){
@@ -79,7 +79,7 @@ export function validateLegacyRows(rows,expectedPlayers=764){
   return {players,category,summary};
 }
 
-export function readLegacyBackup(path,expectedPlayers=764){
+export function readLegacyBackup(path,expectedPlayers=765){
   const csv=fs.readFileSync(path,"utf8").replace(/^\uFEFF/,"");
   const parsed=Papa.parse(csv,{header:true,skipEmptyLines:"greedy",transformHeader:h=>h.trim()});
   if(parsed.errors.length)throw new Error("CSV parser reported "+parsed.errors.length+" issue(s). Check that the whole query result was exported.");
