@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
+import { parseCategories, editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
 
 export const dynamic = "force-dynamic";
 function reply(body: object, status = 200) {
@@ -48,7 +48,7 @@ async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
     readRows(server,"nemesam",PLAYER_COLUMNS,true),
     readRows(server,"encounters","id,player_id,occurred_at,created_at,source"),
     readRows(server,"player_history","id,player_id,changed_at,action,before_value,after_value"),
-    server.from("categories").select("starred").eq("id","main").maybeSingle(),
+    server.from("categories").select("starred,custom").eq("id","main").maybeSingle(),
   ]);
   if(categories.error)throw new Error("Unable to read starred players.");
   const stars=new Set<string>(categories.data?.starred??[]);
@@ -80,7 +80,7 @@ async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
     for(const message of messages)changes.push({uid:p.uid,name:str(after.name)||p.name,timestamp,message});
   }
   changes.sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp));
-  return {players:[...byId.values()],history:changes};
+  return {players:[...byId.values()],history:changes,categories:parseCategories(categories.data?.custom)};
 }
 
 export async function GET(request:NextRequest){
@@ -99,6 +99,21 @@ export async function POST(request:NextRequest){
     try{raw=await request.json()}catch{return reply({error:"Invalid request."},400)}
     if(!raw||typeof raw!=="object"||Array.isArray(raw))return reply({error:"Invalid request."},400);
     const a=raw as Row;
+    if(["category-create","category-rename","category-delete","category-member"].includes(String(a.type))){
+      if(typeof a.id!=="string"||!a.id.trim()||a.id.length>128)return reply({error:"Invalid category."},400);
+      const type=String(a.type);
+      const label=typeof a.label==="string"?a.label.trim():null;
+      if((type==="category-create"||type==="category-rename")&&(!label||label.length>80))return reply({error:"Enter a category name of up to 80 characters."},400);
+      if(type==="category-member"&&(typeof a.uid!=="string"||!/^\d{1,32}$/.test(a.uid)||typeof a.member!=="boolean"))return reply({error:"Invalid category membership."},400);
+      const result=await server.rpc("celestial_category_action",{p_action:type,p_id:a.id,p_label:label,p_uid:type==="category-member"?a.uid:null,p_member:type==="category-member"?a.member:null});
+      if(result.error){
+        if(result.error.code==="PGRST202")return reply({error:"Run staging migration 003_categories.sql first."},503);
+        if(result.error.code==="23505")return reply({error:"A category with that name or ID already exists."},409);
+        if(result.error.code==="P0002")return reply({error:"Category or player not found."},404);
+        return reply({error:"Unable to update category."},503);
+      }
+      try{return reply(await readWorkspace(server))}catch{return reply({error:"Category saved, but refresh failed. Reopen the workspace to verify."},503)}
+    }
     if(typeof a.uid!=="string"||!/^\d{1,32}$/.test(a.uid))return reply({error:"Enter a valid numeric UID."},400);
     const uid=a.uid;
     if(a.type==="add"){

@@ -364,3 +364,36 @@
 
 .wideDetail{grid-column:1/-1}
 .dirtyStatus{align-self:center;margin-right:auto;color:var(--muted);font-size:11px}
+
+/* Custom collections share the compact archive visual language. */
+.categorySelect{max-width:160px!important;text-overflow:ellipsis}
+.categoryManager{max-width:760px;margin:0 auto}
+.categoryCreate,.categoryEdit{display:flex;gap:8px;align-items:flex-end}
+.categoryCreate{margin-bottom:14px}
+.categoryCreate .field,.categoryEdit .field{flex:1}
+.categoryCreate .primary,.categoryEdit :is(.primary,.secondary){min-height:34px}
+.categoryList{display:flex;flex-direction:column;gap:6px}
+.categoryItem{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:8px 10px;min-width:0}
+.categoryOpen{display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:left;border-radius:6px}
+.categoryIcon{display:grid;place-items:center;width:36px;height:36px;border-radius:8px;background:var(--active);color:var(--accent);flex:none}
+.categoryOpen>span:nth-child(2){flex:1;min-width:0}
+.categoryOpen b{display:block;font-weight:600;overflow-wrap:anywhere}
+.categoryOpen small{display:block;color:var(--muted);font-size:11px}
+.categoryOpen>svg{color:var(--muted);flex:none}
+.categoryEdit{width:100%}
+.categoryConfirm{width:100%;border-top:1px solid var(--edge);padding-top:10px;display:flex;flex-direction:column;gap:8px}
+.categoryConfirm p{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.danger{display:inline-flex;align-items:center;justify-content:center;padding:7px 11px;min-height:34px;border:1px solid var(--rose);border-radius:7px;color:var(--rose)!important;font-weight:600;font-size:12px}
+.categoryChips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px}
+.categoryChip{display:inline-flex;align-items:center;gap:5px;max-width:100%;background:var(--active);color:var(--accent);border:1px solid var(--edge);border-radius:5px;padding:2px 4px 2px 7px;font-size:11px}
+.categoryChip>span{overflow-wrap:anywhere;min-width:0}
+.categoryChip button{display:grid;place-items:center;width:23px;height:23px;flex:none;border-radius:4px}
+.categoryChip button:hover{background:var(--soft)}
+.categoryAdd{width:100%;margin-top:6px}
+.visuallyHidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:780px){
+  .categoryCreate .primary,.categoryEdit :is(.primary,.secondary),.danger{min-height:42px}
+  .categoryChip button{width:29px;height:29px}.categorySelect{max-width:130px!important}
+  .rail button{font-size:10px}
+}
+@media(max-width:375px){.categoryEdit{flex-wrap:wrap}.categoryEdit .field{flex:1 1 100%}.categorySelect{max-width:120px!important}}

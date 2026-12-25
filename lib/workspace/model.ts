@@ -29,8 +29,14 @@ export type Player = EditablePlayer & {
   uid: string; firstEncounter: string; encounters: string[]; starred: boolean;
 };
 export type Change = { uid: string; name: string; timestamp: string; message: string };
-export type WorkspaceState = { players: Player[]; history: Change[] };
-export type Action =
+export type Category={id:string;label:string;uids:string[]};
+export type CategoryAction=
+  | {type:"category-create";id:string;label:string;timestamp:string}
+  | {type:"category-rename";id:string;label:string;timestamp:string}
+  | {type:"category-delete";id:string;timestamp:string}
+  | {type:"category-member";id:string;uid:string;member:boolean;timestamp:string};
+export type WorkspaceState = { players: Player[]; history: Change[]; categories: Category[] };
+export type Action = CategoryAction
   | { type: "add"; uid: string; name: string; relationship: Relationship; timestamp: string }
   | { type: "edit"; uid: string; patch: Partial<EditablePlayer>; timestamp: string }
   | { type: "star"; uid: string; timestamp: string }
@@ -53,6 +59,7 @@ export function initialWorkspace(): WorkspaceState {
     players: sample.map(([uid,name,nickname,relationship,origin,firstEncounter,last,starred,note]) =>
       ({ ...blankPlayer(), uid,name,nickname,relationship,origin,firstEncounter, encounters:[last,firstEncounter],starred,note })),
     history: [{ uid:"880123456",name:"Aster",timestamp:"2026-12-23T20:12:00+05:30",message:"Encounter recorded" }],
+    categories: [{id:"sample-coop",label:"Domain runs",uids:["852406118","807241639"]}],
   };
 }
 export const fieldLabels: Record<keyof EditablePlayer, string> = {
@@ -62,12 +69,38 @@ export const editableFields=Object.keys(fieldLabels) as (keyof EditablePlayer)[]
 export function fieldChanges(before:Record<string,unknown>,after:Record<string,unknown>):string[] {
   return editableFields.filter(k=>textValue(before[k])!==textValue(after[k])).map(k=>fieldLabels[k]+" updated: "+(textValue(before[k])||"—")+" → "+(textValue(after[k])||"—"));
 }
+export function parseCategories(value:unknown):Category[]{
+  if(!Array.isArray(value))return [];
+  const seen=new Set<string>();
+  return value.flatMap((entry:unknown)=>{
+    if(!entry||typeof entry!=="object")return [];
+    const x=entry as Record<string,unknown>;
+    if(typeof x.id!=="string"||!x.id||seen.has(x.id)||typeof x.label!=="string"||!Array.isArray(x.uids))return [];
+    seen.add(x.id);
+    return [{id:x.id,label:x.label,uids:[...new Set(x.uids.filter((u):u is string=>typeof u==="string"))]}];
+  });
+}
+export function categoryLabelTaken(categories:Category[], label:string, exceptId?:string){
+  return categories.some(c=>c.id!==exceptId&&c.label.trim().toLowerCase()===label.trim().toLowerCase());
+}
 export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
+  if(action.type==="category-create"||action.type==="category-rename"){
+    const label=action.label.trim();
+    if(!label||label.length>80||categoryLabelTaken(state.categories,label,action.type==="category-rename"?action.id:undefined))return state;
+    const exists=state.categories.some(c=>c.id===action.id);
+    if(action.type==="category-create")return exists?state:{...state,categories:[...state.categories,{id:action.id,label,uids:[]}]};
+    return !exists?state:{...state,categories:state.categories.map(c=>c.id===action.id?{...c,label}:c)};
+  }
+  if(action.type==="category-delete")return {...state,categories:state.categories.filter(c=>c.id!==action.id)};
+  if(action.type==="category-member"){
+    if(action.member&&!state.players.some(p=>p.uid===action.uid))return state;
+    return {...state,categories:state.categories.map(c=>c.id===action.id?{...c,uids:action.member?[...new Set([...c.uids,action.uid])]:c.uids.filter(uid=>uid!==action.uid)}:c)};
+  }
   if (action.type === "add") {
     if (state.players.some(p => p.uid === action.uid) || !/^\d+$/.test(action.uid) || !action.name.trim()) return state;
     const player: Player = { ...blankPlayer(), uid:action.uid,name:action.name.trim(),relationship:action.relationship,
       firstEncounter:action.timestamp,encounters:[action.timestamp],starred:false };
-    return { players:[player,...state.players], history:[{uid:player.uid,name:player.name,timestamp:action.timestamp,message:"Player added"},...state.history] };
+    return { ...state,players:[player,...state.players], history:[{uid:player.uid,name:player.name,timestamp:action.timestamp,message:"Player added"},...state.history] };
   }
   const old = state.players.find(p => p.uid === action.uid);
   if (!old) return state;
@@ -89,7 +122,7 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     messages = fieldChanges(old,player);
   }
   const changes = messages.map(message => ({uid:old.uid,name:player.name,timestamp:action.timestamp,message}));
-  return {players:state.players.map(p=>p.uid===old.uid?player:p), history:[...changes,...state.history]};
+  return {...state,players:state.players.map(p=>p.uid===old.uid?player:p), history:[...changes,...state.history]};
 }
 const dateFormat=new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"});
 const timeFormat=new Intl.DateTimeFormat("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"});
