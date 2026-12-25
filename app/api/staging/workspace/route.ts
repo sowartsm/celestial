@@ -1,0 +1,141 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { relationships, type Relationship, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
+
+export const dynamic = "force-dynamic";
+function reply(body: object, status = 200) {
+  return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store, private" } });
+}
+async function authorize(request: NextRequest) {
+  const url = process.env.NEXT_PUBLIC_CELESTIAL_STAGING_URL;
+  const publishable = process.env.NEXT_PUBLIC_CELESTIAL_STAGING_PUBLISHABLE_KEY;
+  const secret = process.env.CELESTIAL_STAGING_SECRET_KEY;
+  if (!url || !publishable || !secret) return { response:reply({error:"Staging configuration is incomplete."},503) };
+  const token=request.headers.get("authorization")?.match(/^Bearer ([^\s]+)$/i)?.[1];
+  if (!token) return { response:reply({error:"Sign in required."},401) };
+  const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
+  const {data,error}=await createClient(url,publishable,options).auth.getUser(token);
+  if(error||!data.user)return {response:reply({error:"Invalid or expired session."},401)};
+  const server=createClient(url,secret,options);
+  const member=await server.from("workspace_members").select("role").eq("user_id",data.user.id).maybeSingle();
+  if(member.error)return {response:reply({error:"Cannot verify workspace membership."},503)};
+  if(member.data?.role!=="admin")return {response:reply({error:"Admin membership required."},403)};
+  return {server};
+}
+
+const fields=["name","nickname","relationship","origin","tags","note","friendNote","privateNote"] as const;
+const labels={name:"Name",nickname:"Nickname",relationship:"Relationship",origin:"Origin",tags:"Tags",note:"Public note",friendNote:"Friends note",privateNote:"Private note"};
+type Row=Record<string,unknown>;
+const str=(v:unknown)=>typeof v==="string"?v:"";
+const rel=(v:unknown):v is Relationship=>relationships.some(r=>r===v);
+
+// Page through PostgREST instead of silently truncating at its default row limit.
+// The staging dataset is small; detail/history on demand is a later scaling step.
+async function readRows(server:SupabaseClient, table:string, columns:string, active=false):Promise<Row[]>{
+  const rows:Row[]=[];
+  for(let offset=0;;offset+=500){
+    let query=server.from(table).select(columns).order("id",{ascending:true});
+    if(active)query=query.is("deleted_at",null);
+    const {data,error}=await query.range(offset,offset+499);
+    if(error||!data)throw new Error("Unable to read staging records.");
+    rows.push(...(data as unknown as Row[]));
+    if(data.length<500)return rows;
+  }
+}
+async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
+  const [records,encounters,history,categories]=await Promise.all([
+    readRows(server,"nemesam","id,uid,name,nickname,relationship,origin,tags,note,friendNote,privateNote",true),
+    readRows(server,"encounters","id,player_id,occurred_at"),
+    readRows(server,"player_history","id,player_id,changed_at,action,before_value,after_value"),
+    server.from("categories").select("starred").eq("id","main").maybeSingle(),
+  ]);
+  if(categories.error)throw new Error("Unable to read starred players.");
+  const stars=new Set<string>(categories.data?.starred??[]);
+  const byId=new Map<string,Player>();
+  for(const r of records){
+    const p:Player={uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:rel(r.relationship)?r.relationship:"Traveler",
+      origin:str(r.origin),tags:str(r.tags),note:str(r.note),friendNote:str(r.friendNote),privateNote:str(r.privateNote),
+      starred:stars.has(str(r.uid)),firstEncounter:"",encounters:[]};
+    byId.set(String(r.id),p);
+  }
+  const changes:Change[]=[];
+  for(const e of encounters){
+    const p=byId.get(String(e.player_id));
+    if(!p)continue;
+    const timestamp=str(e.occurred_at);
+    p.encounters.push(timestamp);
+    changes.push({uid:p.uid,name:p.name,timestamp,message:"Encounter recorded"});
+  }
+  for(const p of byId.values()){
+    p.encounters.sort((a,b)=>Date.parse(b)-Date.parse(a));
+    p.firstEncounter=p.encounters[p.encounters.length-1]??"";
+  }
+  for(const h of history){
+    const p=byId.get(String(h.player_id));
+    if(!p)continue;
+    const before=(h.before_value??{}) as Row, after=(h.after_value??{}) as Row;
+    const timestamp=str(h.changed_at);
+    const messages=h.action==="insert"?["Player added"]:fields.filter(k=>before[k]!==after[k]).map(k=>labels[k]+" updated: "+(str(before[k])||"—")+" → "+(str(after[k])||"—"));
+    for(const message of messages)changes.push({uid:p.uid,name:str(after.name)||p.name,timestamp,message});
+  }
+  changes.sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp));
+  return {players:[...byId.values()],history:changes};
+}
+
+export async function GET(request:NextRequest){
+  try{
+    const auth=await authorize(request);
+    if(auth.response)return auth.response;
+    return reply(await readWorkspace(auth.server!));
+  }catch{return reply({error:"Unable to load staging workspace."},503)}
+}
+export async function POST(request:NextRequest){
+  try{
+    const auth=await authorize(request);
+    if(auth.response)return auth.response;
+    const server=auth.server!;
+    let raw:unknown;
+    try{raw=await request.json()}catch{return reply({error:"Invalid request."},400)}
+    if(!raw||typeof raw!=="object"||Array.isArray(raw))return reply({error:"Invalid request."},400);
+    const a=raw as Row;
+    if(typeof a.uid!=="string"||!/^\d{1,32}$/.test(a.uid))return reply({error:"Enter a valid numeric UID."},400);
+    const uid=a.uid;
+    if(a.type==="add"){
+      if(typeof a.name!=="string"||!a.name.trim()||a.name.length>200||!rel(a.relationship))return reply({error:"Enter a valid name and relationship."},400);
+      const result=await server.rpc("celestial_add_player",{p_uid:uid,p_name:a.name.trim(),p_relationship:a.relationship});
+      if(result.error)return reply({error:result.error.code==="23505"?"UID already exists.":result.error.code==="PGRST202"?"Run staging migration 002_workspace.sql first.":"Unable to add player."},result.error.code==="23505"?409:503);
+    }else{
+      if(!["edit","star","encounter"].includes(String(a.type)))return reply({error:"Unsupported action."},400);
+      const player=await server.from("nemesam").select("id").eq("uid",uid).is("deleted_at",null).maybeSingle();
+      if(player.error)return reply({error:"Unable to verify player."},503);
+      if(!player.data)return reply({error:"Player not found."},404);
+      if(a.type==="edit"){
+        if(!a.patch||typeof a.patch!=="object"||Array.isArray(a.patch))return reply({error:"Invalid changes."},400);
+        const patch=a.patch as Row;
+        const updates:Record<string,string>={};
+        for(const k of fields){
+          if(!Object.prototype.hasOwnProperty.call(patch,k))continue;
+          const v=patch[k];
+          if(typeof v!=="string"||v.length>(k.toLowerCase().includes("note")?20000:500)||
+             (k==="name"&&!v.trim())||(k==="relationship"&&!rel(v)))return reply({error:"Invalid "+labels[k].toLowerCase()+"."},400);
+          updates[k]=k==="name"?v.trim():v;
+        }
+        if(Object.keys(updates).length){
+          const result=await server.from("nemesam").update(updates).eq("id",player.data.id).is("deleted_at",null);
+          if(result.error)return reply({error:"Unable to save changes."},503);
+        }
+      }else if(a.type==="encounter"){
+        const date=typeof a.timestamp==="string"?new Date(a.timestamp):null;
+        if(a.manual===true&&(!date||!Number.isFinite(date.getTime())||date.getTime()>Date.now()))return reply({error:"Choose a valid past date and time."},400);
+        const result=await server.from("encounters").insert({player_id:player.data.id,source:"manual",...(a.manual===true&&date?{occurred_at:date.toISOString()}:{})});
+        if(result.error)return reply({error:"Unable to log encounter."},503);
+      }else{
+        const result=await server.rpc("celestial_toggle_star",{p_uid:uid});
+        if(result.error)return reply({error:result.error.code==="PGRST202"?"Run staging migration 002_workspace.sql first.":"Unable to update star."},503);
+      }
+    }
+    // A write may already have committed if this refresh fails. Do not promise rollback.
+    try{return reply(await readWorkspace(server))}
+    catch{return reply({error:"Saved, but refresh failed. Sign out and back in to verify before trying again."},503)}
+  }catch{return reply({error:"Staging request failed. Reopen the workspace to verify before retrying."},503)}
+}

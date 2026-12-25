@@ -14,7 +14,7 @@ export type Action =
   | { type: "add"; uid: string; name: string; relationship: Relationship; timestamp: string }
   | { type: "edit"; uid: string; patch: Partial<EditablePlayer>; timestamp: string }
   | { type: "star"; uid: string; timestamp: string }
-  | { type: "encounter"; uid: string; timestamp: string };
+  | { type: "encounter"; uid: string; timestamp: string; manual?: boolean };
 export function blankPlayer(): EditablePlayer {
   return { name: "", nickname: "", relationship: "Traveler", origin: "", tags: "", note: "", friendNote: "", privateNote: "" };
 }
@@ -53,7 +53,8 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     player = {...old, starred:!old.starred};
     messages = [player.starred ? "Player starred" : "Player unstarred"];
   } else if (action.type === "encounter") {
-    player = {...old, encounters:[action.timestamp,...old.encounters]};
+    const encounters=[action.timestamp,...old.encounters].sort((a,b)=>Date.parse(b)-Date.parse(a));
+    player = {...old, encounters, firstEncounter:encounters[encounters.length-1]};
     messages = ["Encounter recorded"];
   } else if (action.type === "edit") {
     const patch = {...action.patch};
@@ -67,11 +68,14 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   return {players:state.players.map(p=>p.uid===old.uid?player:p), history:[...changes,...state.history]};
 }
 export function formatDate(s:string) {
+  if (!s || !Number.isFinite(Date.parse(s))) return "Unknown";
   return new Intl.DateTimeFormat("en-GB",{ day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"}).format(new Date(s));
 }
 export function formatTime(s:string) {
+  if (!s || !Number.isFinite(Date.parse(s))) return "Unknown";
   return new Intl.DateTimeFormat("en-GB",{ hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"}).format(new Date(s));
 }
 export function anniversary(s:string) {
+  if (!s || !Number.isFinite(Date.parse(s))) return "Unknown";
   return new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"long",timeZone:"Asia/Kolkata"}).format(new Date(s));
 }
