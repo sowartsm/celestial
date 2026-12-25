@@ -318,3 +318,46 @@
   .tableHead,.row{grid-template-columns:minmax(0,1.4fr) minmax(67px,.9fr) 36px;gap:5px;padding-inline:7px}
   .tabs{gap:13px}
 }
+
+/* Registry interactions: click-to-copy UIDs, keyboard selection, and desktop resize. */
+.uidCopy{display:inline-flex;align-items:center;justify-content:flex-start;gap:5px;min-width:0;width:max-content;max-width:100%;padding:2px 3px;border-radius:4px;text-align:left;color:var(--muted)!important;touch-action:manipulation}
+.uidCopy code{min-width:0;overflow:hidden;text-overflow:ellipsis;color:inherit}
+.uidCopy svg{flex:none;color:var(--accent);opacity:.55}
+.uidCopy:focus-visible{color:var(--accent)!important}
+.uidCopy:focus-visible svg{opacity:1}
+.uidCopy.uidColumn{width:100%;max-width:100%}
+.uidCopy.inlineUid{display:none!important}
+.avatarButton{flex:none;display:grid;place-items:center;padding:0;border-radius:8px}
+.personText{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start}
+.personName{min-width:0;width:100%;text-align:left;padding:0;border-radius:4px}
+.personName b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.resizeHandle{display:none}
+@media(min-width:781px){
+  .workspace{grid-template-columns:minmax(0,1fr) 8px clamp(300px,var(--profile-width,min(34%,440px)),min(620px,calc(100% - 340px)))}
+  .profile{border-left:0}
+  .resizeHandle{display:block;position:relative;align-self:stretch;min-height:0;cursor:col-resize;touch-action:none;background:var(--panel);z-index:1;outline:none}
+  .resizeHandle::before{content:"";position:absolute;inset:0 auto 0 50%;width:1px;background:var(--edge);transform:translateX(-50%)}
+  .resizeHandle::after{content:"";position:absolute;top:50%;left:50%;width:3px;height:32px;transform:translate(-50%,-50%);border-radius:3px;background:var(--muted);opacity:.45}
+  .resizeHandle:hover::before,.resizeHandle:focus-visible::before,.resizeHandle[data-active=true]::before{background:var(--accent);width:2px}
+  .resizeHandle:hover::after,.resizeHandle:focus-visible::after,.resizeHandle[data-active=true]::after{background:var(--accent);opacity:1}
+  .resizeHandle:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+  .workspace[data-resizing=true],.workspace[data-resizing=true] *{cursor:col-resize!important;user-select:none}
+  .row .personName{min-height:28px;display:flex;align-items:center}
+}
+@media(hover:hover) and (pointer:fine){
+  .uidCopy:hover{background:var(--active);color:var(--accent)!important}
+  .uidCopy:hover svg{opacity:1}
+  .personName:hover{color:var(--accent)}
+}
+@media(max-width:1050px){
+  .uidCopy.inlineUid{display:inline-flex!important;padding:2px 0}
+  .uidCopy.uidColumn{display:none!important}
+  .row .personName{min-height:19px;display:block}
+}
+@media(max-width:780px){
+  .row .personName{min-height:24px}
+  .row .avatarButton{min-height:44px}
+  .uidCopy.inlineUid{min-height:22px}
+  .meta .uidCopy{min-height:30px}
+  .uidCopy svg{opacity:1}
+}

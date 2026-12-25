@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useReducer, useState, useRef, type FormEvent } from "react";
-import { Sparkles, UsersRound, Star, History, Search, Sun, Moon, Plus, CalendarPlus, ChevronLeft, ChevronRight, ArrowLeft, Check, X, CalendarDays, LogOut, Pencil } from "lucide-react";
+import { Sparkles, UsersRound, Star, History, Search, Sun, Moon, Plus, CalendarPlus, ChevronLeft, ChevronRight, ArrowLeft, Check, X, CalendarDays, LogOut, Pencil, Copy } from "lucide-react";
 import { initialWorkspace, reducer, relationships, formatDate, formatTime, anniversary, type Player, type Change, type EditablePlayer, type Relationship, type WorkspaceState, type Action } from "@/lib/workspace/model";
 import styles from "./workspace.module.css";
 import { useWorkspaceTheme } from "./useWorkspaceTheme";
+import ProfileResize from "./ProfileResize";
+import { copyText, nextPlayerIndex } from "./interactions";
 
 type View = "players" | "starred" | "activity" | "lookup";
 type Tab = "info" | "notes" | "encounters" | "history";
@@ -18,6 +20,9 @@ function Badge({relationship}:{relationship:Relationship}) {
 function Avatar({name,large=false}:{name:string;large?:boolean}) {
   return <span className={styles.avatar + (large?" "+styles.large:"")}>{name.slice(0,2).toUpperCase()}</span>;
 }
+function UIDCopy({uid,onCopy,className=""}:{uid:string;onCopy:(uid:string)=>void;className?:string}) {
+  return <button type="button" className={styles.uidCopy+" "+className} aria-label={"Copy UID "+uid} title={"Copy UID "+uid} onClick={()=>onCopy(uid)}><code>{uid}</code><Copy size={12} aria-hidden="true"/></button>;
+}
 function Pager({total,page,setPage,pageSize=perPage}:{total:number;page:number;setPage:(v:number)=>void;pageSize?:number}) {
   const pages=Math.max(1,Math.ceil(total/pageSize)); const current=Math.min(page,pages-1);
   return <div className={styles.pager}><span>{total?current*pageSize+1:0}–{Math.min((current+1)*pageSize,total)} of {total}</span><div className={styles.actions}><button type="button" aria-label="Previous page" disabled={current===0} onClick={()=>setPage(current-1)}><ChevronLeft size={16}/></button><span>{current+1} / {pages}</span><button type="button" aria-label="Next page" disabled={current>=pages-1} onClick={()=>setPage(current+1)}><ChevronRight size={16}/></button></div></div>;
@@ -30,7 +35,7 @@ function EventList({items,encounters=false}:{items:{timestamp:string;message:str
   const current=Math.min(page,Math.max(0,Math.ceil(items.length/perPage)-1));
   return <>{items.length===0?<p className={styles.empty}>No entries yet.</p>:items.slice(current*perPage,(current+1)*perPage).map((h,i)=><div className={styles.event} key={h.timestamp+"-"+i}><span className={styles.eventIcon}>{encounters?<CalendarDays size={15}/>:<History size={15}/>}</span><div><b>{h.message}</b><small>{formatDate(h.timestamp)} · {formatTime(h.timestamp)} IST</small></div></div>)}{items.length>perPage&&<Pager total={items.length} page={current} setPage={setPage}/>}</>;
 }
-function Profile({player,history,onSave,onStar,onEncounter,onBack}:{player:Player;history:Change[];onSave:(patch:Partial<EditablePlayer>)=>Promise<boolean>;onStar:()=>void;onEncounter:(timestamp?:string)=>void;onBack:()=>void}) {
+function Profile({player,history,onSave,onStar,onEncounter,onBack,onCopy}:{player:Player;history:Change[];onCopy:(uid:string)=>void;onSave:(patch:Partial<EditablePlayer>)=>Promise<boolean>;onStar:()=>void;onEncounter:(timestamp?:string)=>void;onBack:()=>void}) {
   const [tab,setTab]=useState<Tab>("info");
   const [editing,setEditing]=useState(false);
   const [draft,setDraft]=useState<EditablePlayer>(player);
@@ -42,7 +47,7 @@ function Profile({player,history,onSave,onStar,onEncounter,onBack}:{player:Playe
   const tabs: [Tab,string][]=[["info","Overview"],["notes","Notes"],["encounters","Encounters"],["history","History"]];
   return <section className={styles.profile}>
     <button type="button" className={styles.back} onClick={onBack}><ArrowLeft size={16}/> Players</button>
-    <div className={styles.profileHead}><Avatar name={player.name} large/><div className={styles.profileIdentity}><h2>{player.name}</h2><div className={styles.meta}><code>{player.uid}</code><Badge relationship={player.relationship}/></div></div><button type="button" aria-label={player.starred?"Unstar player":"Star player"} className={styles.star+(player.starred?" "+styles.starred:"")} onClick={onStar}><Star size={18}/></button></div>
+    <div className={styles.profileHead}><Avatar name={player.name} large/><div className={styles.profileIdentity}><h2>{player.name}</h2><div className={styles.meta}><UIDCopy uid={player.uid} onCopy={onCopy}/><Badge relationship={player.relationship}/></div></div><button type="button" aria-label={player.starred?"Unstar player":"Star player"} className={styles.star+(player.starred?" "+styles.starred:"")} onClick={onStar}><Star size={18}/></button></div>
     <div className={styles.actions}><button type="button" className={styles.primary} onClick={()=>{onEncounter();setTab("encounters")}}><CalendarPlus size={16}/> Log encounter</button><button type="button" className={styles.secondary} onClick={()=>setTab("encounters")}><CalendarDays size={15}/> {player.encounters.length}</button></div>
     <div className={styles.tabs} role="tablist" aria-label="Player details">{tabs.map(([id,label])=><button type="button" role="tab" aria-selected={tab===id} className={tab===id?styles.activeTab:""} onClick={()=>setTab(id)} key={id}>{label}</button>)}</div>
     {tab==="info"&&<><div className={styles.stats}><div><small>First met</small><b>{formatDate(player.firstEncounter)}</b></div><div><small>Last encounter</small><b>{formatDate(player.encounters[0])}</b></div></div>
@@ -70,6 +75,8 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
   const [liveState,setLiveState]=useState(live?.initial);
   const state=live ? liveState ?? live.initial : demoState;
   const saving=useRef(false);
+  const workspaceRef=useRef<HTMLDivElement|null>(null);
+  const keyboardFocus=useRef(false);
   const [busy,setBusy]=useState(false);
   const [failure,setFailure]=useState("");
   async function apply(action:Action, message:string) {
@@ -87,6 +94,7 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
   const [pageSize,setPageSize]=useState(12);
   useEffect(()=>{const resize=()=>setPageSize(window.innerWidth<=780?8:Math.max(8,Math.min(18,Math.floor((window.innerHeight-240)/43))));resize();window.addEventListener("resize",resize,{passive:true});return()=>window.removeEventListener("resize",resize)},[]);
   const [adding,setAdding]=useState(false);const [toast,setToast]=useState("");const [lookup,setLookup]=useState("");
+  async function copyUid(uid:string){try{await copyText(uid);setFailure("");setToast("UID copied");}catch{setFailure("Clipboard unavailable. Copy the UID manually.");}}
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setAdding(true)}if(e.key==="Escape")setAdding(false)};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[]);
   useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(""),2400);return()=>clearTimeout(timer)},[toast]);
   const base=useMemo(()=>state.players.filter(p=>view!=="starred"||p.starred),[state.players,view]);
@@ -94,6 +102,30 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
   const current=Math.min(page,Math.max(0,Math.ceil(display.length/pageSize)-1));
   const player=state.players.find(p=>p.uid===selected);
   const playerHistory=useMemo(()=>state.history.filter(h=>h.uid===selected),[state.history,selected]);
+  useEffect(()=>{
+    function arrow(event:KeyboardEvent){
+      if(adding||busy||!["players","starred"].includes(view)||!display.length||
+        event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||
+        (event.key!=="ArrowUp"&&event.key!=="ArrowDown"))return;
+      if(event.target instanceof HTMLElement&&event.target.closest("input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=tab],[role=separator],[role=dialog]"))return;
+      const index=display.findIndex(p=>p.uid===selected);
+      const next=nextPlayerIndex(display.length,index,event.key==="ArrowDown"?1:-1,current,pageSize);
+      event.preventDefault();
+      if(next===index)return;
+      keyboardFocus.current=true;
+      setSelected(display[next].uid);
+      setPage(Math.floor(next/pageSize));
+      setMobileProfile(true);
+    }
+    window.addEventListener("keydown",arrow);
+    return()=>window.removeEventListener("keydown",arrow);
+  },[adding,busy,view,display,selected,current,pageSize]);
+  useEffect(()=>{
+    if(!keyboardFocus.current)return;
+    keyboardFocus.current=false;
+    const button=workspaceRef.current?.querySelector<HTMLButtonElement>('button[data-player-uid="'+CSS.escape(selected)+'"]');
+    if(button?.getClientRects().length){button.focus({preventScroll:true});button.scrollIntoView({block:"nearest",inline:"nearest"});}
+  },[selected,current]);
   const select=(uid:string)=>{setSelected(uid);setMobileProfile(true);setAdding(false);if(view==="activity"||view==="lookup")setView("players")};
   const navigate=(next:View)=>{setView(next);setQuery("");setFilter("all");setPage(0);setMobileProfile(false);if(next==="starred"&&!player?.starred)setSelected(state.players.find(p=>p.starred)?.uid||"")};
   const star=(uid:string)=>{void apply({type:"star",uid,timestamp:now()},"Star updated")};
@@ -102,10 +134,11 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
   const tabs:[Filter,string,number][]=[["all","All",base.length],["friend","Friends",base.filter(p=>["Friend","Old friend"].includes(p.relationship)).length],["coop","Co-op",base.filter(p=>p.relationship==="Co-op friend").length],["traveler","Travelers",base.filter(p=>p.relationship==="Traveler").length]];
   return <div className={styles.root+" "+styles.appRoot} data-theme={theme}><div className={styles.shell}><nav className={styles.rail} aria-label="Archive navigation"><div className={styles.navBrand}><div className={styles.logo}><Sparkles size={20}/></div><b>Celestial</b></div>{navs.map(({id,label,Icon})=><button key={id} type="button" aria-current={view===id?"page":undefined} className={view===id?styles.activeNav:""} onClick={()=>navigate(id)}><Icon size={20}/><span>{label}</span></button>)}<span className={styles.spacer}/><button type="button" className={styles.railTheme} onClick={toggleTheme} aria-label="Switch appearance">{theme==="dark"?<Sun size={20}/>:<Moon size={20}/>}<span>Theme</span></button></nav>
     <main className={styles.main}><header className={styles.top}><div className={styles.brand}><h1>{navs.find(n=>n.id===view)?.label}</h1><span>Admin workspace</span></div><div className={styles.actions}><span className={styles.demo}>{live?"Staging · live data":"Development · sample data"}</span>{live&&<button type="button" className={styles.icon} disabled={busy} onClick={live.signOut} aria-label="Sign out" title="Sign out"><LogOut size={17}/></button>}<button type="button" className={styles.icon+" "+styles.mobileTheme} onClick={toggleTheme} aria-label="Switch appearance">{theme==="dark"?<Sun size={18}/>:<Moon size={18}/>}</button><button type="button" className={styles.primary} onClick={()=>setAdding(true)}><Plus size={17}/> Add player <kbd>Ctrl K</kbd></button></div></header>
-    {(view==="players"||view==="starred")&&<div className={styles.workspace+(mobileProfile?" "+styles.showProfile:"")}><section className={styles.registry}><div className={styles.tools}><label className={styles.search}><Search size={16}/><input aria-label="Search players" placeholder="Search name, UID, tags…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></label><select aria-label="Sort players" value={sort} onChange={e=>{setSort(e.target.value);setPage(0)}}><option value="recent">Last seen</option><option value="name">Name A–Z</option><option value="first">First met</option></select></div><div className={styles.filterLine}><div className={styles.filters}>{tabs.map(([id,label,count])=><button key={id} type="button" aria-pressed={id===filter} className={id===filter?styles.activeFilter:""} onClick={()=>{setFilter(id);setPage(0)}}>{label} <small>{count}</small></button>)}</div><span className={styles.registryCount}>{display.length.toLocaleString("en-IN")} results</span></div><div className={styles.table}><div className={styles.tableHead}><span>Player</span><span className={styles.uidColumn}>UID</span><span>Relationship</span><span className={styles.dateColumn}>Last seen</span><span/></div>{display.slice(current*pageSize,(current+1)*pageSize).map(p=><div className={styles.row+(p.uid===selected?" "+styles.selected:"")} key={p.uid}><button type="button" className={styles.person} onClick={()=>select(p.uid)}><Avatar name={p.name}/><span><b>{p.name}</b><code className={styles.inlineUid}>{p.uid}</code></span></button><code className={styles.uidColumn}>{p.uid}</code><Badge relationship={p.relationship}/><span className={styles.dateColumn}>{formatDate(p.encounters[0])}</span><button type="button" onClick={()=>star(p.uid)} aria-label={(p.starred?"Unstar ":"Star ")+p.name} className={styles.star+(p.starred?" "+styles.starred:"")}><Star size={17}/></button></div>)}{!display.length&&<div className={styles.empty}>{base.length?"No matching players.":"No players yet."}{!base.length&&view==="players"&&<button type="button" className={styles.secondary} onClick={()=>setAdding(true)}><Plus size={15}/> Add your first player</button>}</div>}<Pager total={display.length} page={current} setPage={setPage} pageSize={pageSize}/></div></section>
-    {player?<Profile key={player.uid} player={player} history={playerHistory} onBack={()=>setMobileProfile(false)} onStar={()=>star(player.uid)} onSave={patch=>apply({type:"edit",uid:player.uid,patch,timestamp:now()},"Changes saved")} onEncounter={timestamp=>{void apply({type:"encounter",uid:player.uid,timestamp:timestamp??now(),manual:!!timestamp},"Encounter logged")}}/>:<section className={styles.profile+" "+styles.blankProfile}><UsersRound size={30}/><p>Select a player to view their profile.</p></section>}</div>}
+    {(view==="players"||view==="starred")&&<div ref={workspaceRef} className={styles.workspace+(mobileProfile?" "+styles.showProfile:"")}><section className={styles.registry} aria-keyshortcuts="ArrowUp ArrowDown"><div className={styles.tools}><label className={styles.search}><Search size={16}/><input aria-label="Search players" placeholder="Search name, UID, tags…" value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/></label><select aria-label="Sort players" value={sort} onChange={e=>{setSort(e.target.value);setPage(0)}}><option value="recent">Last seen</option><option value="name">Name A–Z</option><option value="first">First met</option></select></div><div className={styles.filterLine}><div className={styles.filters}>{tabs.map(([id,label,count])=><button key={id} type="button" aria-pressed={id===filter} className={id===filter?styles.activeFilter:""} onClick={()=>{setFilter(id);setPage(0)}}>{label} <small>{count}</small></button>)}</div><span className={styles.registryCount}>{display.length.toLocaleString("en-IN")} results</span></div><div className={styles.table}><div className={styles.tableHead}><span>Player</span><span className={styles.uidColumn}>UID</span><span>Relationship</span><span className={styles.dateColumn}>Last seen</span><span/></div>{display.slice(current*pageSize,(current+1)*pageSize).map(p=><div className={styles.row+(p.uid===selected?" "+styles.selected:"")} key={p.uid}><div className={styles.person}><button type="button" className={styles.avatarButton} tabIndex={-1} aria-label={"Open "+p.name} onClick={()=>select(p.uid)}><Avatar name={p.name}/></button><span className={styles.personText}><button type="button" className={styles.personName} data-player-uid={p.uid} aria-current={p.uid===selected?"true":undefined} onClick={()=>select(p.uid)}><b>{p.name}</b></button><UIDCopy uid={p.uid} onCopy={copyUid} className={styles.inlineUid}/></span></div><UIDCopy uid={p.uid} onCopy={copyUid} className={styles.uidColumn}/><Badge relationship={p.relationship}/><span className={styles.dateColumn}>{formatDate(p.encounters[0])}</span><button type="button" onClick={()=>star(p.uid)} aria-label={(p.starred?"Unstar ":"Star ")+p.name} className={styles.star+(p.starred?" "+styles.starred:"")}><Star size={17}/></button></div>)}{!display.length&&<div className={styles.empty}>{base.length?"No matching players.":"No players yet."}{!base.length&&view==="players"&&<button type="button" className={styles.secondary} onClick={()=>setAdding(true)}><Plus size={15}/> Add your first player</button>}</div>}<Pager total={display.length} page={current} setPage={setPage} pageSize={pageSize}/></div></section>
+    <ProfileResize workspaceRef={workspaceRef}/>
+    {player?<Profile key={player.uid} player={player} history={playerHistory} onCopy={copyUid} onBack={()=>setMobileProfile(false)} onStar={()=>star(player.uid)} onSave={patch=>apply({type:"edit",uid:player.uid,patch,timestamp:now()},"Changes saved")} onEncounter={timestamp=>{void apply({type:"encounter",uid:player.uid,timestamp:timestamp??now(),manual:!!timestamp},"Encounter logged")}}/>:<section className={styles.profile+" "+styles.blankProfile}><UsersRound size={30}/><p>Select a player to view their profile.</p></section>}</div>}
     {view==="activity"&&<section className={styles.single}><div className={styles.heading}><p>Recent archive changes</p></div><EventList items={state.history.map(h=>({...h,message:h.name+" · "+h.message}))}/></section>}
-    {view==="lookup"&&<section className={styles.single}><div className={styles.lookup}><Sparkles size={36}/><h1>Celestial Archive</h1><p className={styles.muted}>Find a traveler by UID</p><label className={styles.search}><Search size={16}/><input aria-label="Player UID" placeholder="Enter UID" inputMode="numeric" value={lookup} onChange={e=>setLookup(e.target.value.replace(/\D/g,""))}/></label>{!lookup?<p className={styles.muted}>{live?"Enter a recorded UID":"Try 880123456"}</p>:lookupPlayer?<div className={styles.result}><div className={styles.person}><Avatar name={lookupPlayer.name}/><span><b>{lookupPlayer.name}</b><code>{lookupPlayer.uid}</code></span></div><p>First encounter · {formatDate(lookupPlayer.firstEncounter)}</p>{lookupPlayer.note&&<p>{lookupPlayer.note}</p>}</div>:<p className={styles.muted}>No traveler found.</p>}</div></section>}
+    {view==="lookup"&&<section className={styles.single}><div className={styles.lookup}><Sparkles size={36}/><h1>Celestial Archive</h1><p className={styles.muted}>Find a traveler by UID</p><label className={styles.search}><Search size={16}/><input aria-label="Player UID" placeholder="Enter UID" inputMode="numeric" value={lookup} onChange={e=>setLookup(e.target.value.replace(/\D/g,""))}/></label>{!lookup?<p className={styles.muted}>{live?"Enter a recorded UID":"Try 880123456"}</p>:lookupPlayer?<div className={styles.result}><div className={styles.person}><Avatar name={lookupPlayer.name}/><span><b>{lookupPlayer.name}</b><UIDCopy uid={lookupPlayer.uid} onCopy={copyUid}/></span></div><p>First encounter · {formatDate(lookupPlayer.firstEncounter)}</p>{lookupPlayer.note&&<p>{lookupPlayer.note}</p>}</div>:<p className={styles.muted}>No traveler found.</p>}</div></section>}
     <footer className={styles.footer}><span>{live?"Staging workspace":"Sample workspace"}</span><span className={styles.connection}><i data-connected={!!live} aria-hidden="true"/>{busy?"Saving…":live?"Connected":"Local demo"}</span></footer></main></div>
     {adding&&<AddPlayer players={state.players} onClose={()=>setAdding(false)} onSelect={select} onAdd={async(uid,name,relationship)=>{if(await apply({type:"add",uid,name,relationship,timestamp:now()},"Player added")){setView("players");setQuery("");setFilter("all");setPage(0);select(uid)}}}/>}
     {failure&&<div role="alert" className={styles.toast}><span>{failure}</span><button type="button" aria-label="Dismiss error" onClick={()=>setFailure("")}><X size={16}/></button></div>}
