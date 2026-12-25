@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { relationships, type Relationship, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
+import { editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
 
 export const dynamic = "force-dynamic";
 function reply(body: object, status = 200) {
@@ -23,11 +23,12 @@ async function authorize(request: NextRequest) {
   return {server};
 }
 
-const fields=["name","nickname","relationship","origin","tags","note","friendNote","privateNote"] as const;
-const labels={name:"Name",nickname:"Nickname",relationship:"Relationship",origin:"Origin",tags:"Tags",note:"Public note",friendNote:"Friends note",privateNote:"Private note"};
+const fields=editableFields;
+const labels=fieldLabels;
 type Row=Record<string,unknown>;
-const str=(v:unknown)=>typeof v==="string"?v:"";
-const rel=(v:unknown):v is Relationship=>relationships.some(r=>r===v);
+const str=textValue;
+const PLAYER_COLUMNS="id,uid,name,nickname,relationship,origin,tags,note,friendNote,privateNote,gameId,dob,friend_status,file";
+const rel=(v:unknown):v is string=>typeof v==="string"&&v.length<=500;
 
 // Page through PostgREST instead of silently truncating at its default row limit.
 // The staging dataset is small; detail/history on demand is a later scaling step.
@@ -44,8 +45,8 @@ async function readRows(server:SupabaseClient, table:string, columns:string, act
 }
 async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
   const [records,encounters,history,categories]=await Promise.all([
-    readRows(server,"nemesam","id,uid,name,nickname,relationship,origin,tags,note,friendNote,privateNote",true),
-    readRows(server,"encounters","id,player_id,occurred_at"),
+    readRows(server,"nemesam",PLAYER_COLUMNS,true),
+    readRows(server,"encounters","id,player_id,occurred_at,created_at,source"),
     readRows(server,"player_history","id,player_id,changed_at,action,before_value,after_value"),
     server.from("categories").select("starred").eq("id","main").maybeSingle(),
   ]);
@@ -53,8 +54,8 @@ async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
   const stars=new Set<string>(categories.data?.starred??[]);
   const byId=new Map<string,Player>();
   for(const r of records){
-    const p:Player={uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:rel(r.relationship)?r.relationship:"Traveler",
-      origin:str(r.origin),tags:str(r.tags),note:str(r.note),friendNote:str(r.friendNote),privateNote:str(r.privateNote),
+    const p:Player={uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),
+      origin:str(r.origin),tags:str(r.tags),note:str(r.note),friendNote:str(r.friendNote),privateNote:str(r.privateNote),gameId:str(r.gameId),dob:str(r.dob),friend_status:str(r.friend_status),file:str(r.file),
       starred:stars.has(str(r.uid)),firstEncounter:"",encounters:[]};
     byId.set(String(r.id),p);
   }
@@ -64,7 +65,7 @@ async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
     if(!p)continue;
     const timestamp=str(e.occurred_at);
     p.encounters.push(timestamp);
-    changes.push({uid:p.uid,name:p.name,timestamp,message:"Encounter recorded"});
+    changes.push({uid:p.uid,name:p.name,timestamp:str(e.created_at)||timestamp,message:(e.source==="legacy-file"?"Legacy encounter imported":"Encounter logged")+" · "+formatDate(timestamp)+" "+formatTime(timestamp)+" IST"});
   }
   for(const p of byId.values()){
     p.encounters.sort((a,b)=>Date.parse(b)-Date.parse(a));
@@ -75,7 +76,7 @@ async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
     if(!p)continue;
     const before=(h.before_value??{}) as Row, after=(h.after_value??{}) as Row;
     const timestamp=str(h.changed_at);
-    const messages=h.action==="insert"?["Player added"]:fields.filter(k=>before[k]!==after[k]).map(k=>labels[k]+" updated: "+(str(before[k])||"—")+" → "+(str(after[k])||"—"));
+    const messages=h.action==="insert"?["Player added"]:fieldChanges(before,after);
     for(const message of messages)changes.push({uid:p.uid,name:str(after.name)||p.name,timestamp,message});
   }
   changes.sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp));
@@ -106,28 +107,32 @@ export async function POST(request:NextRequest){
       if(result.error)return reply({error:result.error.code==="23505"?"UID already exists.":result.error.code==="PGRST202"?"Run staging migration 002_workspace.sql first.":"Unable to add player."},result.error.code==="23505"?409:503);
     }else{
       if(!["edit","star","encounter"].includes(String(a.type)))return reply({error:"Unsupported action."},400);
-      const player=await server.from("nemesam").select("id").eq("uid",uid).is("deleted_at",null).maybeSingle();
+      const player=await server.from("nemesam").select(PLAYER_COLUMNS).eq("uid",uid).is("deleted_at",null).maybeSingle();
       if(player.error)return reply({error:"Unable to verify player."},503);
       if(!player.data)return reply({error:"Player not found."},404);
+      const playerId=(player.data as unknown as {id:number|string}).id;
       if(a.type==="edit"){
         if(!a.patch||typeof a.patch!=="object"||Array.isArray(a.patch))return reply({error:"Invalid changes."},400);
         const patch=a.patch as Row;
-        const updates:Record<string,string>={};
+        const updates:Record<string,string|null>={};
+        const existing=player.data as unknown as Row;
         for(const k of fields){
           if(!Object.prototype.hasOwnProperty.call(patch,k))continue;
           const v=patch[k];
           if(typeof v!=="string"||v.length>(k.toLowerCase().includes("note")?20000:500)||
-             (k==="name"&&!v.trim())||(k==="relationship"&&!rel(v)))return reply({error:"Invalid "+labels[k].toLowerCase()+"."},400);
-          updates[k]=k==="name"?v.trim():v;
+             (k==="name"&&!v.trim())||(k==="relationship"&&!rel(v))||(k==="dob"&&v!==""&&!validDateOnly(v)))return reply({error:"Invalid "+labels[k].toLowerCase()+"."},400);
+          const value=k==="name"?v.trim():v;
+          if(str(existing[k])===value)continue;
+          updates[k]=k==="dob"&&!value?null:value;
         }
         if(Object.keys(updates).length){
-          const result=await server.from("nemesam").update(updates).eq("id",player.data.id).is("deleted_at",null);
+          const result=await server.from("nemesam").update(updates).eq("id",playerId).is("deleted_at",null);
           if(result.error)return reply({error:"Unable to save changes."},503);
         }
       }else if(a.type==="encounter"){
         const date=typeof a.timestamp==="string"?new Date(a.timestamp):null;
         if(a.manual===true&&(!date||!Number.isFinite(date.getTime())||date.getTime()>Date.now()))return reply({error:"Choose a valid past date and time."},400);
-        const result=await server.from("encounters").insert({player_id:player.data.id,source:"manual",...(a.manual===true&&date?{occurred_at:date.toISOString()}:{})});
+        const result=await server.from("encounters").insert({player_id:playerId,source:"manual",...(a.manual===true&&date?{occurred_at:date.toISOString()}:{})});
         if(result.error)return reply({error:"Unable to log encounter."},503);
       }else{
         const result=await server.rpc("celestial_toggle_star",{p_uid:uid});

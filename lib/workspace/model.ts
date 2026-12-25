@@ -1,9 +1,29 @@
 // Isolated development model. No Supabase or production credentials are used here.
-export const relationships = ["Traveler", "Friend", "Co-op friend", "Old friend"] as const;
-export type Relationship = typeof relationships[number];
+export const relationships = ["Traveler", "Friend", "New friend", "Co-op friend", "Old friend", "Co-op random", "Random"] as const;
+// Legacy and custom relationship values must survive migration unchanged.
+export type Relationship = string;
+export function relationshipLabel(value:Relationship):string {
+  const old:Record<string,string>={"old-friend":"Old friend","new-friend":"New friend","coop-friend":"Co-op friend","coop-random":"Co-op random","random":"Random"};
+  const key=value.toLowerCase();
+  return Object.prototype.hasOwnProperty.call(old,key)?old[key]:(value||"Unspecified");
+}
+export function relationshipGroup(value:Relationship):"friend"|"coop"|"traveler"|"other" {
+  const normalized=relationshipLabel(value).trim().toLowerCase();
+  if(["friend","new friend","old friend"].includes(normalized))return "friend";
+  if(normalized==="co-op friend")return "coop";
+  if(["traveler","co-op random","random","unspecified"].includes(normalized))return "traveler";
+  return "other";
+}
+export function validDateOnly(value:string):boolean {
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||value.startsWith("0000"))return false;
+  const date=new Date(value+"T00:00:00Z");
+  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+}
+export const textValue=(value:unknown):string=>typeof value==="string"?value:"";
 export type EditablePlayer = {
   name: string; nickname: string; relationship: Relationship;
   origin: string; tags: string; note: string; friendNote: string; privateNote: string;
+  gameId: string; dob: string; friend_status: string; file: string;
 };
 export type Player = EditablePlayer & {
   uid: string; firstEncounter: string; encounters: string[]; starred: boolean;
@@ -16,7 +36,7 @@ export type Action =
   | { type: "star"; uid: string; timestamp: string }
   | { type: "encounter"; uid: string; timestamp: string; manual?: boolean };
 export function blankPlayer(): EditablePlayer {
-  return { name: "", nickname: "", relationship: "Traveler", origin: "", tags: "", note: "", friendNote: "", privateNote: "" };
+  return { name: "", nickname: "", relationship: "Traveler", origin: "", tags: "", note: "", friendNote: "", privateNote: "", gameId:"", dob:"", friend_status:"", file:"" };
 }
 const sample = [
   ["880123456", "Aster", "Ast", "Friend", "Co-op", "2023-11-24T19:20:00+05:30", "2026-12-23T20:12:00+05:30", true, "Usually plays in the evening."],
@@ -35,9 +55,13 @@ export function initialWorkspace(): WorkspaceState {
     history: [{ uid:"880123456",name:"Aster",timestamp:"2026-12-23T20:12:00+05:30",message:"Encounter recorded" }],
   };
 }
-const fieldLabels: Record<keyof EditablePlayer, string> = {
-  name:"Name",nickname:"Nickname",relationship:"Relationship",origin:"Origin",tags:"Tags",note:"Public note",friendNote:"Friends note",privateNote:"Private note"
+export const fieldLabels: Record<keyof EditablePlayer, string> = {
+  name:"Name",nickname:"Nickname",relationship:"Relationship",origin:"Origin",tags:"Tags",note:"Public note",friendNote:"Friends note",privateNote:"Private note",gameId:"In-game name",dob:"Birthday",friend_status:"Friend status",file:"File reference"
 };
+export const editableFields=Object.keys(fieldLabels) as (keyof EditablePlayer)[];
+export function fieldChanges(before:Record<string,unknown>,after:Record<string,unknown>):string[] {
+  return editableFields.filter(k=>textValue(before[k])!==textValue(after[k])).map(k=>fieldLabels[k]+" updated: "+(textValue(before[k])||"—")+" → "+(textValue(after[k])||"—"));
+}
 export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
   if (action.type === "add") {
     if (state.players.some(p => p.uid === action.uid) || !/^\d+$/.test(action.uid) || !action.name.trim()) return state;
@@ -62,20 +86,23 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     const changed = (Object.keys(patch) as (keyof EditablePlayer)[]).filter(k => patch[k] !== undefined && patch[k] !== old[k]);
     if (!changed.length) return state;
     player = {...old,...patch};
-    messages = changed.map(k => fieldLabels[k] + " updated: " + (old[k] || "—") + " → " + (player[k] || "—"));
+    messages = fieldChanges(old,player);
   }
   const changes = messages.map(message => ({uid:old.uid,name:player.name,timestamp:action.timestamp,message}));
   return {players:state.players.map(p=>p.uid===old.uid?player:p), history:[...changes,...state.history]};
 }
+const dateFormat=new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"});
+const timeFormat=new Intl.DateTimeFormat("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"});
+const anniversaryFormat=new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"long",timeZone:"Asia/Kolkata"});
 export function formatDate(s:string) {
   if (!s || !Number.isFinite(Date.parse(s))) return "Unknown";
-  return new Intl.DateTimeFormat("en-GB",{ day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"}).format(new Date(s));
+  return dateFormat.format(new Date(s));
 }
 export function formatTime(s:string) {
   if (!s || !Number.isFinite(Date.parse(s))) return "Unknown";
-  return new Intl.DateTimeFormat("en-GB",{ hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"}).format(new Date(s));
+  return timeFormat.format(new Date(s));
 }
 export function anniversary(s:string) {
   if (!s || !Number.isFinite(Date.parse(s))) return "Unknown";
-  return new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"long",timeZone:"Asia/Kolkata"}).format(new Date(s));
+  return anniversaryFormat.format(new Date(s));
 }

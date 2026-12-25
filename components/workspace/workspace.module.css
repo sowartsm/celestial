@@ -361,3 +361,6 @@
   .meta .uidCopy{min-height:30px}
   .uidCopy svg{opacity:1}
 }
+
+.wideDetail{grid-column:1/-1}
+.dirtyStatus{align-self:center;margin-right:auto;color:var(--muted);font-size:11px}
