@@ -56,34 +56,37 @@ export default function StagingConnect() {
     setWorkspace(null); setResult(null); setError(""); setPassword("");
   }
 
-  async function requestWorkspace():Promise<WorkspaceState>;
-  async function requestWorkspace(action:Action):Promise<WorkspaceDelta>;
-  async function requestWorkspace(action?:Action):Promise<WorkspaceState|WorkspaceDelta> {
+  async function requestData(path="",action?:Action):Promise<unknown> {
     const session = (await client.current?.auth.getSession())?.data.session;
     if (!session) throw new Error("Session expired. Sign out and sign in again.");
     const controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),25000);
     try {
-      const response=await fetch("/api/staging/workspace",{
+      const response=await fetch("/api/staging/workspace"+path,{
         method:action?"POST":"GET",
         headers:{Authorization:"Bearer "+session.access_token, ...(action?{"Content-Type":"application/json"}:{})},
         body:action?JSON.stringify(action):undefined,cache:"no-store",signal:controller.signal
       });
       const data=await response.json();
       if(!response.ok)throw new Error(data.error||"Staging request failed.");
-      return data as WorkspaceState|WorkspaceDelta;
+      return data;
     }catch(error){
-      if(controller.signal.aborted)throw new Error("Request timed out. Its final database result is not confirmed.");
+      if(controller.signal.aborted)throw new Error(action?"Request timed out. Its final database result is not confirmed.":"Loading timed out. Please retry.");
       throw error;
     }finally{clearTimeout(timer);}
   }
+  async function requestWorkspace(){return await requestData() as WorkspaceState;}
+  async function mutateWorkspace(action:Action){return await requestData("",action) as WorkspaceDelta;}
+  async function loadPlayer(uid:string){return await requestData("?player="+encodeURIComponent(uid)) as WorkspaceDelta;}
+  async function loadActivity(){return await requestData("?activity=1") as WorkspaceDelta;}
+  async function searchNotes(query:string){return (await requestData("?search="+encodeURIComponent(query)) as {uids:string[]}).uids;}
   async function openWorkspace(){
     setBusy(true);setError("");
     try{setWorkspace(await requestWorkspace());}
     catch(e){setError(e instanceof Error?e.message:"Cannot open staging workspace.");}
     finally{setBusy(false);}
   }
-  if(workspace)return <Workspace live={{initial:workspace,mutate:requestWorkspace,reload:()=>requestWorkspace(),signOut}}/>;
+  if(workspace)return <Workspace live={{initial:workspace,mutate:mutateWorkspace,reload:requestWorkspace,loadPlayer,loadActivity,searchNotes,signOut}}/>;
   return <main className={styles.root} data-theme={theme}>
     <header className={styles.top}><div className={styles.brand}><Sparkles size={20}/><b>Celestial</b><span>Staging connection</span></div><button type="button" className={styles.secondary} onClick={toggleTheme}>Switch theme</button></header>
     <section className={styles.single}>

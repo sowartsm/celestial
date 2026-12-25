@@ -1,11 +1,11 @@
 import type { Category, Change, Player, WorkspaceState } from "./model";
 
-// POST confirms only what changed. GET still returns the complete workspace
-// for a fresh login or recovery after an ambiguous network failure.
+// Save confirmations and on-demand reads merge into the lightweight directory.
 export type WorkspaceDelta =
   | { kind:"player"; player:Player; history:Change[] }
   | { kind:"star"; uid:string; starred:boolean }
-  | { kind:"category"; id:string; category:Category|null };
+  | { kind:"category"; id:string; category:Category|null }
+  | { kind:"activity"; history:Change[] };
 
 function mergeHistory(existing:Change[],incoming:Change[],uid:string):Change[]{
   // Both lists are already sorted newest first. Replace only this player's
@@ -30,6 +30,10 @@ export function mergeWorkspaceDelta(state:WorkspaceState,delta:WorkspaceDelta):W
       const exists=state.players.some(p=>p.uid===player.uid);
       return {...state,players:exists?state.players.map(p=>p.uid===player.uid?player:p):[player,...state.players],
         history:mergeHistory(state.history,delta.history,player.uid)};
+    }
+    case "activity":{
+      if(!Array.isArray(delta.history))throw new Error("Invalid activity response.");
+      return {...state,history:delta.history,activityLoaded:true};
     }
     case "star":{
       if(typeof delta.uid!=="string"||typeof delta.starred!=="boolean")throw new Error("Invalid star confirmation.");

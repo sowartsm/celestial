@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { parseCategories, editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
+import { blankPlayer, parseCategories, editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
 
 import type { WorkspaceDelta } from "@/lib/workspace/delta";
 
@@ -33,7 +33,7 @@ const PLAYER_COLUMNS="id,uid,name,nickname,relationship,origin,tags,note,friendN
 const rel=(v:unknown):v is string=>typeof v==="string"&&v.length<=500;
 
 // Page through PostgREST instead of silently truncating at its default row limit.
-// The staging dataset is small; detail/history on demand is a later scaling step.
+// Timelines are scoped to the currently opened profile or Activity view.
 async function readRows(server:SupabaseClient, table:string, columns:string, active=false, playerId?:string|number):Promise<Row[]>{
   const rows:Row[]=[];
   for(let offset=0;;offset+=500){
@@ -53,7 +53,7 @@ function assemble(records:Row[],encounters:Row[],history:Row[],starred:unknown,c
   for(const r of records){
     const p:Player={uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),
       origin:str(r.origin),tags:str(r.tags),note:str(r.note),friendNote:str(r.friendNote),privateNote:str(r.privateNote),gameId:str(r.gameId),dob:str(r.dob),friend_status:str(r.friend_status),file:str(r.file),
-      starred:stars.has(str(r.uid)),firstEncounter:"",encounters:[]};
+      starred:stars.has(str(r.uid)),firstEncounter:"",encounters:[],detailsLoaded:true};
     byId.set(String(r.id),p);
   }
   const changes:Change[]=[];
@@ -79,15 +79,40 @@ function assemble(records:Row[],encounters:Row[],history:Row[],starred:unknown,c
   changes.sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp));
   return {players:[...byId.values()],history:changes,categories:parseCategories(custom)};
 }
-async function readWorkspace(server:SupabaseClient):Promise<WorkspaceState>{
-  const [records,encounters,history,categories]=await Promise.all([
-    readRows(server,"nemesam",PLAYER_COLUMNS,true),
+const DIRECTORY_MISSING="Run staging migration 004_directory.sql first.";
+async function readDirectory(server:SupabaseClient):Promise<WorkspaceState>{
+  const directory=async()=>{
+    const rows:Row[]=[];
+    for(let offset=0;;offset+=1000){
+      const {data,error}=await server.rpc("celestial_directory").order("id",{ascending:true}).range(offset,offset+999);
+      if(error?.code==="PGRST202")throw new Error(DIRECTORY_MISSING);
+      if(error||!data)throw new Error("Unable to read directory.");
+      rows.push(...(data as Row[]));
+      if(data.length<1000)return rows;
+    }
+  };
+  const [records,categories]=await Promise.all([directory(),server.from("categories").select("starred,custom").eq("id","main").maybeSingle()]);
+  if(categories.error)throw new Error("Unable to read categories.");
+  const stars=new Set(Array.isArray(categories.data?.starred)?categories.data.starred:[]);
+  return {players:records.map(r=>({...blankPlayer(),uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),origin:str(r.origin),tags:str(r.tags),gameId:str(r.gameId),friend_status:str(r.friend_status),file:str(r.file),starred:stars.has(str(r.uid)),firstEncounter:str(r.first_encounter),lastEncounter:str(r.last_encounter),encounterCount:Number(r.encounter_count)||0,encounters:[],detailsLoaded:false})),history:[],activityLoaded:false,categories:parseCategories(categories.data?.custom)};
+}
+async function readActivity(server:SupabaseClient):Promise<WorkspaceDelta>{
+  const [records,encounters,history]=await Promise.all([
+    readRows(server,"nemesam","id,uid,name",true),
     readRows(server,"encounters","id,player_id,occurred_at,created_at,source"),
     readRows(server,"player_history","id,player_id,changed_at,action,before_value,after_value"),
-    server.from("categories").select("starred,custom").eq("id","main").maybeSingle(),
   ]);
-  if(categories.error)throw new Error("Unable to read categories.");
-  return assemble(records,encounters,history,categories.data?.starred,categories.data?.custom);
+  return {kind:"activity",history:assemble(records,encounters,history,[],[]).history};
+}
+async function searchNotes(server:SupabaseClient,query:string):Promise<string[]>{
+  const uids:string[]=[];
+  for(let offset=0;;offset+=500){
+    const {data,error}=await server.rpc("celestial_search_notes",{p_query:query}).order("uid",{ascending:true}).range(offset,offset+499);
+    if(error?.code==="PGRST202")throw new Error(DIRECTORY_MISSING);
+    if(error||!data)throw new Error("Unable to search notes.");
+    uids.push(...(data as Row[]).map(r=>str(r.uid)));
+    if(data.length<500)return uids;
+  }
 }
 
 async function readPlayerDelta(server:SupabaseClient,uid:string,knownRecord?:Row):Promise<WorkspaceDelta>{
@@ -125,8 +150,21 @@ export async function GET(request:NextRequest){
   try{
     const auth=await authorize(request);
     if(auth.response)return auth.response;
-    return reply(await readWorkspace(auth.server!));
-  }catch{return reply({error:"Unable to load staging workspace."},503)}
+    const server=auth.server!;
+    const params=request.nextUrl.searchParams;
+    if(params.has("player")){
+      const uid=params.get("player")??"";
+      if(!/^\d{1,32}$/.test(uid))return reply({error:"Invalid UID."},400);
+      return reply(await readPlayerDelta(server,uid));
+    }
+    if(params.get("activity")==="1")return reply(await readActivity(server));
+    if(params.has("search")){
+      const query=(params.get("search")??"").trim();
+      if(!query||query.length>300)return reply({error:"Enter a search of 1–300 characters."},400);
+      return reply({uids:await searchNotes(server,query)});
+    }
+    return reply(await readDirectory(server));
+  }catch(e){return reply({error:e instanceof Error&&e.message===DIRECTORY_MISSING?DIRECTORY_MISSING:"Unable to load staging data."},503)}
 }
 export async function POST(request:NextRequest){
   try{

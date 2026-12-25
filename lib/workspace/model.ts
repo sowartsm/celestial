@@ -27,6 +27,8 @@ export type EditablePlayer = {
 };
 export type Player = EditablePlayer & {
   uid: string; firstEncounter: string; encounters: string[]; starred: boolean;
+  // Directory entries intentionally omit note bodies and encounter/history details.
+  detailsLoaded?: boolean; lastEncounter?: string; encounterCount?: number;
 };
 export type Change = { uid: string; name: string; timestamp: string; message: string };
 export type Category={id:string;label:string;uids:string[]};
@@ -35,7 +37,8 @@ export type CategoryAction=
   | {type:"category-rename";id:string;label:string;timestamp:string}
   | {type:"category-delete";id:string;timestamp:string}
   | {type:"category-member";id:string;uid:string;member:boolean;timestamp:string};
-export type WorkspaceState = { players: Player[]; history: Change[]; categories: Category[] };
+export type WorkspaceState = { players: Player[]; history: Change[]; categories: Category[]; activityLoaded?:boolean };
+export function latestEncounter(player:Player):string{return player.detailsLoaded===false?player.lastEncounter??"":player.encounters[0]??"";}
 export type Action = CategoryAction
   | { type: "add"; uid: string; name: string; relationship: Relationship; timestamp: string }
   | { type: "edit"; uid: string; patch: Partial<EditablePlayer>; timestamp: string }
@@ -60,6 +63,7 @@ export function initialWorkspace(): WorkspaceState {
       ({ ...blankPlayer(), uid,name,nickname,relationship,origin,firstEncounter, encounters:[last,firstEncounter],starred,note })),
     history: [{ uid:"880123456",name:"Aster",timestamp:"2026-12-23T20:12:00+05:30",message:"Encounter recorded" }],
     categories: [{id:"sample-coop",label:"Domain runs",uids:["852406118","807241639"]}],
+    activityLoaded:true,
   };
 }
 export const fieldLabels: Record<keyof EditablePlayer, string> = {
@@ -110,10 +114,12 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     player = {...old, starred:!old.starred};
     messages = [player.starred ? "Player starred" : "Player unstarred"];
   } else if (action.type === "encounter") {
+    if(old.detailsLoaded===false)return state;
     const encounters=[action.timestamp,...old.encounters].sort((a,b)=>Date.parse(b)-Date.parse(a));
     player = {...old, encounters, firstEncounter:encounters[encounters.length-1]};
     messages = ["Encounter recorded"];
   } else if (action.type === "edit") {
+    if(old.detailsLoaded===false)return state;
     const patch = {...action.patch};
     if (patch.name !== undefined && !patch.name.trim()) return state;
     const changed = (Object.keys(patch) as (keyof EditablePlayer)[]).filter(k => patch[k] !== undefined && patch[k] !== old[k]);

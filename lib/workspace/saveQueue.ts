@@ -72,6 +72,20 @@ export class BackgroundSaveQueue<S,A,D=S>{
     }
   }
 
+  // Merge a deferred read only if the target has not changed while it was in
+  // flight and no conflicting write is awaiting confirmation. Independent
+  // pending actions are replayed over the resulting confirmed state.
+  hydrate=async(read:()=>Promise<D>,relevant:(action:A)=>boolean,unchanged:(before:S,after:S)=>boolean):Promise<boolean>=>{
+    const start=this.snapshot;
+    if(!this.transport||start.pending.some(item=>relevant(item.action))||start.problem?.refreshing)return false;
+    const delta=await read();
+    const current=this.snapshot;
+    if(current.pending.some(item=>relevant(item.action))||current.problem?.refreshing||!unchanged(start.confirmed,current.confirmed))return false;
+    const confirmed=this.transport.merge(current.confirmed,delta);
+    this.publish(confirmed,current.pending,current.problem);
+    return true;
+  };
+
   // Optional explicit refresh. Never overwrite a newer confirmed snapshot or
   // interrupt work the user queued while the GET request was in flight.
   sync=async():Promise<boolean>=>{
