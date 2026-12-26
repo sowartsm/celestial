@@ -1,11 +1,12 @@
 "use client";
 import {useEffect,useId,useRef,useState,type KeyboardEvent,type PointerEvent} from "react";
 import {Check,ChevronDown,Plus} from "lucide-react";
+import {isGenderTag} from "@/lib/workspace/model";
 import styles from "./workspace.module.css";
 
-type Props={options:string[];selected:string[];onSelect:(tag:string)=>void;onCreate:(tag:string)=>void;label:string;multiple?:boolean;disabled?:boolean};
+type Props={options:string[];selected:string[];onSelect:(tag:string)=>void;onCreate:(tag:string)=>void;label:string;multiple?:boolean;disabled?:boolean;compact?:boolean};
 
-export default function TagPicker({options,selected,onSelect,onCreate,label,multiple=false,disabled=false}:Props){
+export default function TagPicker({options,selected,onSelect,onCreate,label,multiple=false,disabled=false,compact=false}:Props){
   const [open,setOpen]=useState(false);
   const [creating,setCreating]=useState(false);
   const [newTag,setNewTag]=useState("");
@@ -18,10 +19,10 @@ export default function TagPicker({options,selected,onSelect,onCreate,label,mult
   const lastPointerType=useRef("");
   const focusMenu=useRef(false);
   const id=useId();
-  const tags=[...new Set([...options,...selected])];
+  const tags=[...new Set([...options,...selected])].filter(tag=>!isGenderTag(tag));
   const trimmed=newTag.trim();
   const existing=tags.find(tag=>tag.toLowerCase()===trimmed.toLowerCase());
-  const valid=!!trimmed&&!trimmed.includes("|")&&trimmed.length<=500;
+  const valid=!!trimmed&&!trimmed.includes("|")&&!isGenderTag(trimmed)&&trimmed.length<=500;
   function close(){setOpen(false);setCreating(false);setNewTag("");setHover(null)}
   function pick(value:string){
     if(disabled)return;
@@ -82,11 +83,11 @@ export default function TagPicker({options,selected,onSelect,onCreate,label,mult
     const next=index<0?(event.key==="ArrowDown"?0:buttons.length-1):(index+(event.key==="ArrowDown"?1:-1)+buttons.length)%buttons.length;
     buttons[next]?.focus();
   }
-  return <div ref={root} className={styles.tagPicker} onKeyDown={keys}>
+  return <div ref={root} className={styles.tagPicker+(compact?" "+styles.compactTagPicker:"")} onKeyDown={keys}>
     <button ref={trigger} type="button" className={styles.tagPickerTrigger} aria-label={label} aria-expanded={open} aria-controls={id} disabled={disabled}
       onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel}
       onClick={event=>{if(event.detail===0||lastPointerType.current!=="mouse"){if(open)close();else setOpen(true)}}}>
-      <span>{multiple?"Choose existing tags":selected[0]||"Choose a tag"}</span><ChevronDown size={15}/>
+      {compact?<><Plus size={14}/><span>Add tag</span></>:<><span>{multiple?"Choose existing tags":selected[0]||"Choose a tag"}</span><ChevronDown size={15}/></>}
     </button>
     {open&&<div ref={menu} id={id} role="group" aria-label={label} className={styles.tagPickerMenu}>
       <div className={styles.tagPickerOptions}>
@@ -96,7 +97,7 @@ export default function TagPicker({options,selected,onSelect,onCreate,label,mult
       {!creating?<button type="button" data-create className={styles.tagPickerCreate} onClick={()=>setCreating(true)}><Plus size={14}/> New tag</button>:<div className={styles.tagPickerNew}>
         <input ref={createInput} aria-label="New tag name" placeholder="Type new tag" maxLength={500} value={newTag} onChange={event=>setNewTag(event.target.value)} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();create()}}}/>
         <button type="button" className={styles.secondary} disabled={!valid} onClick={create}>{existing?"Use":"Add"}</button>
-      </div>}
+      </div>}{creating&&isGenderTag(trimmed)&&<p className={styles.muted}>Use Gender for M/F.</p>}
     </div>}
   </div>;
 }

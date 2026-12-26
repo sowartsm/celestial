@@ -31,3 +31,7 @@ Apply 011_permanent_delete.sql after 010. No data is deleted by the migration. A
 ## 012: fast profile loads
 
 Apply 012_fast_profile.sql after 011. After server auth, the selected profile, current admin membership, encounters, history and star state are fetched in a single consistent database RPC. The server still maps the same profile response, including removed encounter audit entries, and the existing authorized read is retained as a fallback if staging has not applied the migration. Unique search results are prefetched in the current admin workspace in memory. No full registry or player history is stored in browser persistence. No production or staging player rows are modified.
+
+
+## 013: independent gender field
+Apply 013_separate_gender.sql after 012. Explicit standalone M/F tags are transferred into the separate admin-only gender field; unrelated tags are preserved. Profiles with both values are flagged for manual review. Missing values stay unspecified. Normal history triggers record changes. The directory and batch RPCs include gender, while friend/public projections remain unchanged. Run the migration before using the updated app.

@@ -22,7 +22,7 @@ export function validDateOnly(value:string):boolean {
 export const textValue=(value:unknown):string=>typeof value==="string"?value:"";
 export type EditablePlayer = {
   name: string; nickname: string; relationship: Relationship;
-  origin: string; tags: string; note: string; friendNote: string; privateNote: string;
+  origin: string; gender: string; tags: string; note: string; friendNote: string; privateNote: string;
   gameId: string; dob: string; friend_status: string; file: string;
 };
 export type EncounterRecord={id:string;occurredAt:string};
@@ -43,18 +43,13 @@ export type WorkspaceState = { players: Player[]; history: Change[]; categories:
 export function encounterRecords(player:Player):EncounterRecord[]{return player.encounterRecords??player.encounters.map((occurredAt,i)=>({id:"local-"+i+"-"+occurredAt,occurredAt}));}
 function encounterState(records:EncounterRecord[]){const sorted=[...records].sort((a,b)=>Date.parse(b.occurredAt)-Date.parse(a.occurredAt));const encounters=sorted.map(r=>r.occurredAt);return {encounterRecords:sorted,encounters,firstEncounter:encounters[encounters.length-1]??"",lastEncounter:encounters[0]??"",encounterCount:encounters.length};}
 export function latestEncounter(player:Player):string{return player.detailsLoaded===false?player.lastEncounter??"":player.encounters[0]??"";}
-export type BatchOperation="archive"|"restore"|"star"|"unstar"|"category-add"|"tag-add"|"tag-toggle"|"relationship"|"relationship-toggle"|"origin";
+export type BatchOperation="archive"|"restore"|"star"|"unstar"|"category-add"|"tag-add"|"tag-toggle"|"relationship"|"relationship-toggle"|"origin"|"gender";
 export type BatchAction={type:"batch";uids:string[];operation:BatchOperation;value?:string;timestamp:string};
 export function actionTouchesPlayer(a:Action,uid:string){return a.type==="batch"?a.uids.includes(uid):"uid" in a&&a.uid===uid;}
 export const pipeValues=(value:string)=>value.split("|").map(v=>v.trim()).filter(Boolean);
-// M/F is an existing explicit tag, never inferred from the player's name or profile.
+// Gender is independent of ordinary tags. Reserve only exact M/F tag tokens.
 export const isGenderTag=(value:string)=>/^[mf]$/i.test(value.trim());
-export type GenderTag="m"|"f"|"both"|"untagged";
-export function genderTag(tags:string):GenderTag{
-  const values=new Set(pipeValues(tags).map(v=>v.toLowerCase()));
-  const male=values.has("m"),female=values.has("f");
-  return male&&female?"both":male?"m":female?"f":"untagged";
-}
+export const genderValue=(value:unknown):string=>value==="M"||value==="F"||value==="both"?value:"";
 export type Action = CategoryAction | BatchAction
   | { type: "add"; uid: string; name: string; relationship: Relationship; timestamp: string }
   | { type: "edit"; uid: string; patch: Partial<EditablePlayer>; timestamp: string }
@@ -63,7 +58,7 @@ export type Action = CategoryAction | BatchAction
   | { type: "encounter"; uid: string; timestamp: string; manual?: boolean }
   | {type:"encounter-change";uid:string;id:string;timestamp:string;previous:string;operation:"edit"|"remove";occurredAt?:string};
 export function blankPlayer(): EditablePlayer {
-  return { name: "", nickname: "", relationship: "Traveler", origin: "", tags: "", note: "", friendNote: "", privateNote: "", gameId:"", dob:"", friend_status:"", file:"" };
+  return { name: "", nickname: "", relationship: "Traveler", origin: "", gender: "", tags: "", note: "", friendNote: "", privateNote: "", gameId:"", dob:"", friend_status:"", file:"" };
 }
 const sample = [
   ["880123456", "Aster", "Ast", "Friend", "Co-op", "2023-11-24T19:20:00+05:30", "2026-12-23T20:12:00+05:30", true, "Usually plays in the evening."],
@@ -85,7 +80,7 @@ export function initialWorkspace(): WorkspaceState {
   };
 }
 export const fieldLabels: Record<keyof EditablePlayer, string> = {
-  name:"Name",nickname:"Nickname",relationship:"Relationship",origin:"Origin",tags:"Tags",note:"Public note",friendNote:"Friends note",privateNote:"Private note",gameId:"In-game name",dob:"Birthday",friend_status:"Friend status",file:"File reference"
+  name:"Name",nickname:"Nickname",relationship:"Relationship",origin:"Origin",gender:"Gender",tags:"Tags",note:"Public note",friendNote:"Friends note",privateNote:"Private note",gameId:"In-game name",dob:"Birthday",friend_status:"Friend status",file:"File reference"
 };
 export const editableFields=Object.keys(fieldLabels) as (keyof EditablePlayer)[];
 export function fieldChanges(before:Record<string,unknown>,after:Record<string,unknown>):string[] {
@@ -130,11 +125,13 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
       if(op==="archive"||op==="restore")next={...p,archivedAt:op==="archive"?action.timestamp:""};
       else if(op==="star"||op==="unstar")next={...p,starred:op==="star"};
       else if(op==="tag-add"||op==="tag-toggle"){
+        if(isGenderTag(value))return p;
         const has=pipeValues(p.tags).includes(value);
         if(has&&op==="tag-add")return p;
         next={...p,tags:has?p.tags.split("|").filter(t=>t.trim()!==value).join("|"):[p.tags,value].filter(Boolean).join("|")};
       }else if(op==="relationship"||op==="relationship-toggle")next={...p,relationship:op==="relationship-toggle"&&p.relationship===value?"":value};
       else if(op==="origin")next={...p,origin:value};
+      else if(op==="gender"&&["M","F","clear"].includes(value))next={...p,gender:value==="clear"?"":value};
       const messages=op==="archive"?["Player archived"]:op==="restore"?["Player restored"]:fieldChanges(p,next);
       changes.push(...messages.map(message=>({uid:p.uid,name:p.name,timestamp:action.timestamp,message})));
       return next;
@@ -191,6 +188,8 @@ export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
     if(old.detailsLoaded===false)return state;
     const patch = {...action.patch};
     if (patch.name !== undefined && !patch.name.trim()) return state;
+    if (patch.gender !== undefined && !["","M","F"].includes(patch.gender) && patch.gender!==old.gender) return state;
+    if (patch.tags !== undefined && pipeValues(patch.tags).some(isGenderTag)) return state;
     const changed = (Object.keys(patch) as (keyof EditablePlayer)[]).filter(k => patch[k] !== undefined && patch[k] !== old[k]);
     if (!changed.length) return state;
     player = {...old,...patch};

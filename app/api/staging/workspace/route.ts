@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { blankPlayer, parseCategories, editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
+import { blankPlayer, genderValue, pipeValues, isGenderTag, parseCategories, editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
 
 import type { WorkspaceDelta } from "@/lib/workspace/delta";
 import { ServerTimings } from "@/lib/workspace/serverTimings";
@@ -36,7 +36,7 @@ const fields=editableFields;
 const labels=fieldLabels;
 type Row=Record<string,unknown>;
 const str=textValue;
-const PLAYER_COLUMNS="id,uid,name,nickname,relationship,origin,tags,note,friendNote,privateNote,gameId,dob,friend_status,file,deleted_at";
+const PLAYER_COLUMNS="id,uid,name,nickname,relationship,origin,gender,tags,note,friendNote,privateNote,gameId,dob,friend_status,file,deleted_at";
 const rel=(v:unknown):v is string=>typeof v==="string"&&v.length<=500;
 
 // Page through PostgREST instead of silently truncating at its default row limit.
@@ -59,7 +59,7 @@ function assemble(records:Row[],encounters:Row[],history:Row[],starred:unknown,c
   const byId=new Map<string,Player>();
   for(const r of records){
     const p:Player={uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),
-      origin:str(r.origin),tags:str(r.tags),note:str(r.note),friendNote:str(r.friendNote),privateNote:str(r.privateNote),gameId:str(r.gameId),dob:str(r.dob),friend_status:str(r.friend_status),file:str(r.file),
+      origin:str(r.origin),gender:genderValue(r.gender),tags:str(r.tags),note:str(r.note),friendNote:str(r.friendNote),privateNote:str(r.privateNote),gameId:str(r.gameId),dob:str(r.dob),friend_status:str(r.friend_status),file:str(r.file),
       starred:stars.has(str(r.uid)),firstEncounter:"",encounters:[],encounterRecords:[],detailsLoaded:true,archivedAt:str(r.deleted_at)};
     byId.set(String(r.id),p);
   }
@@ -122,7 +122,7 @@ async function readDirectory(server:SupabaseClient,userId:string,timing:ServerTi
 }
 function directoryPlayers(records:Row[],starred:unknown):Player[]{
   const stars=new Set(Array.isArray(starred)?starred:[]);
-  return records.map(r=>({...blankPlayer(),uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),origin:str(r.origin),tags:str(r.tags),gameId:str(r.gameId),friend_status:str(r.friend_status),file:str(r.file),starred:stars.has(str(r.uid)),firstEncounter:str(r.first_encounter),lastEncounter:str(r.last_encounter),encounterCount:Number(r.encounter_count)||0,encounters:[],detailsLoaded:false,archivedAt:str(r.deleted_at)}));
+  return records.map(r=>({...blankPlayer(),uid:str(r.uid),name:str(r.name),nickname:str(r.nickname),relationship:str(r.relationship),origin:str(r.origin),gender:genderValue(r.gender),tags:str(r.tags),gameId:str(r.gameId),friend_status:str(r.friend_status),file:str(r.file),starred:stars.has(str(r.uid)),firstEncounter:str(r.first_encounter),lastEncounter:str(r.last_encounter),encounterCount:Number(r.encounter_count)||0,encounters:[],detailsLoaded:false,archivedAt:str(r.deleted_at)}));
 }
 
 async function readActivity(server:SupabaseClient):Promise<WorkspaceDelta>{
@@ -245,10 +245,11 @@ async function handlePost(request:NextRequest,timing:ServerTimings){
     if(!raw||typeof raw!=="object"||Array.isArray(raw))return reply({error:"Invalid request."},400);
     const a=raw as Row;
     if(a.type==="batch"){
-      const operations=["archive","restore","star","unstar","category-add","tag-add","tag-toggle","relationship","relationship-toggle","origin"];
+      const operations=["archive","restore","star","unstar","category-add","tag-add","tag-toggle","relationship","relationship-toggle","origin","gender"];
       if(typeof a.operation!=="string"||!operations.includes(a.operation)||!Array.isArray(a.uids)||!a.uids.length||a.uids.length>1000||a.uids.some(u=>typeof u!=="string"||!/^\d{1,32}$/.test(u))||new Set(a.uids).size!==a.uids.length)return reply({error:"Invalid selected players."},400);
       const op=a.operation;
       const value=typeof a.value==="string"?a.value.trim():"";
+      if(op==="gender"&&!["M","F","clear"].includes(value)||op.startsWith("tag-")&&isGenderTag(value))return reply({error:"Use the separate gender field for M/F."},400);
       if(["category-add","tag-add","tag-toggle","relationship","relationship-toggle","origin"].includes(op)&&(!value||value.length>(op==="category-add"?128:500)|| (op.startsWith("tag-")&&value.includes("|"))))return reply({error:"Enter a valid value."},400);
       const {data,error}=await timing.measure("batch",()=>server.rpc("celestial_workspace_batch",{p_uids:a.uids,p_operation:op,p_value:value}));
       if(error?.code==="PGRST202")return reply({error:ADMIN_READ_MISSING},503);
@@ -329,7 +330,7 @@ async function handlePost(request:NextRequest,timing:ServerTimings){
           if(!Object.prototype.hasOwnProperty.call(patch,k))continue;
           const v=patch[k];
           if(typeof v!=="string"||v.length>(k.toLowerCase().includes("note")?20000:500)||
-             (k==="name"&&!v.trim())||(k==="relationship"&&!rel(v))||(k==="dob"&&v!==""&&!validDateOnly(v)))return reply({error:"Invalid "+labels[k].toLowerCase()+"."},400);
+             (k==="gender"&&!["","M","F"].includes(v)&&v!==str(existing.gender))||(k==="tags"&&pipeValues(v).some(isGenderTag))||(k==="name"&&!v.trim())||(k==="relationship"&&!rel(v))||(k==="dob"&&v!==""&&!validDateOnly(v)))return reply({error:"Invalid "+labels[k].toLowerCase()+"."},400);
           const value=k==="name"?v.trim():v;
           if(str(existing[k])===value)continue;
           updates[k]=k==="dob"&&!value?null:value;
