@@ -39,3 +39,7 @@ Apply 013_separate_gender.sql after 012. Explicit standalone M/F tags are transf
 
 ## 014: friend note search
 Apply 014_friend_note_search.sql after 013. Friend-only search checks active membership on every page and returns matching active UIDs using public and friends notes only. No private notes, archived players or note bodies are returned by the search. No player data is changed.
+
+
+## 015: migrate full-word legacy gender tags
+Apply 015_migrate_legacy_gender_labels.sql after 014. The original registry used pipe-delimited male/female tags rather than just M/F. Complete standalone gender tokens move into the separate gender field, preserving existing non-empty gender selections and unrelated tags. Both labels on a previously unspecified player are flagged for review. History triggers record the changes. The constraint and application validation also reserve the full-word labels. Safe to rerun; no players are created or deleted.
