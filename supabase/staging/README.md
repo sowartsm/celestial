@@ -35,3 +35,7 @@ Apply 012_fast_profile.sql after 011. After server auth, the selected profile, c
 
 ## 013: independent gender field
 Apply 013_separate_gender.sql after 012. Explicit standalone M/F tags are transferred into the separate admin-only gender field; unrelated tags are preserved. Profiles with both values are flagged for manual review. Missing values stay unspecified. Normal history triggers record changes. The directory and batch RPCs include gender, while friend/public projections remain unchanged. Run the migration before using the updated app.
+
+
+## 014: friend note search
+Apply 014_friend_note_search.sql after 013. Friend-only search checks active membership on every page and returns matching active UIDs using public and friends notes only. No private notes, archived players or note bodies are returned by the search. No player data is changed.
