@@ -554,3 +554,20 @@
 .registryChoiceField .choicePicker .tagPickerOptions{max-height:230px}
 .registryChoiceField .choicePicker .tagPickerOptions>button{white-space:normal}
 @media(max-width:780px){.registryChoiceField .choicePicker .tagPickerTrigger{min-height:42px}}
+
+
+/* Registry identity metadata: use a full origin column only when the list has room. */
+.table{container-type:inline-size;container-name:registryTable}
+.originColumn{display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:11px}
+.playerListMeta{display:flex;align-items:center;gap:5px;min-width:0;max-width:100%;font-size:11px;line-height:1.25;color:var(--muted)}
+.rowNickname,.rowOrigin{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rowNickname+.rowOrigin::before{content:"· ";color:var(--muted)}
+.row .personText:has(.playerListMeta) .personName{min-height:18px}
+@media(min-width:1051px){
+  @container registryTable (min-width:760px){
+    .tableHead,.row{grid-template-columns:minmax(100px,1.4fr) minmax(88px,.85fr) minmax(85px,.85fr) minmax(70px,.75fr) minmax(75px,.75fr) 31px}
+    .originColumn{display:block}
+    .rowOrigin{display:none}
+  }
+}
+@media(max-width:780px){.row .personText:has(.playerListMeta) .personName{min-height:22px}.playerListMeta{font-size:10.5px}}
