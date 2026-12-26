@@ -500,12 +500,6 @@
 .profileDetails dd{margin-top:4px;line-height:1.45}
 .profileDetails .wideDetail{border-top:1px solid var(--edge);padding-top:10px}
 .profile .stats>div{background:transparent;border:0;border-bottom:1px solid var(--edge);border-radius:0;padding:8px 0}
-.root .genderSelect{max-width:100%;width:auto;min-height:31px;font-size:13px;background:var(--field);border:1px solid var(--edge);border-radius:6px;padding:4px 7px}
-.compactTagPicker{width:auto;flex:0 1 auto;max-width:100%}
-.compactTagPicker .tagPickerTrigger{width:auto;min-height:27px;padding:3px 7px;border:0;background:transparent;color:var(--accent);justify-content:flex-start}
-.compactTagPicker .tagPickerTrigger>svg{color:var(--accent)}
-.compactTagPicker:has(.tagPickerMenu){width:100%;flex-basis:100%}
-@media(max-width:780px){.root .genderSelect{min-height:40px}.compactTagPicker .tagPickerTrigger{min-height:38px}}
 .profile .fields{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 .profile .fields .field .actions>input{flex:1 1 80px;width:auto;min-width:0}
 .tagChips{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0}
@@ -526,3 +520,29 @@
 .bulkTagPicker{flex:1 1 160px;min-width:0}
 @container(max-width:275px){.profileDetails,.profile .fields{grid-template-columns:minmax(0,1fr)}.profile>.actions{gap:4px}.profile>.actions>button{padding-inline:6px;font-size:11px}}
 @media(max-width:780px){.tagPickerTrigger,.tagPickerOptions>button,.tagPickerCreate{min-height:42px}.root .tagPickerNew input{min-height:42px;font-size:16px}.tagPickerOptions{max-height:210px}}
+
+/* A stable inline tag row: only the full-width menu opens below it. */
+.srOnly{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.profileDetails .inlineTags{margin-top:0}
+.compactTagPicker{width:100%;min-width:0}
+.tagInlineRow{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-height:32px}
+.tagInlineLabel{font-size:12px;color:var(--muted);margin-right:2px}
+.tagInlineRow .categoryChip{font-size:12px;min-height:29px;padding:3px 5px 3px 9px;color:var(--accent);background:var(--active);border:0}
+.tagInlineRow .categoryChip>span{color:inherit;font-size:inherit}
+.compactTagPicker .tagPickerTrigger{width:29px;height:29px;min-height:29px;padding:0;flex:none;justify-content:center;background:transparent;border:0;border-radius:6px}
+.compactTagPicker .tagPickerTrigger:hover,.compactTagPicker .tagPickerTrigger[aria-expanded=true]{background:var(--active)}
+.compactTagPicker .tagPickerTrigger svg{color:var(--text)}
+.compactTagPicker .tagPickerMenu{margin-top:7px;padding:6px;background:var(--soft)}
+.compactTagPicker .tagPickerOptions{gap:4px;max-height:234px}
+.compactTagPicker .tagPickerOptions>button{min-height:35px;font-size:13px;padding:7px 9px}
+.compactTagPicker .tagPickerOptions>button[aria-pressed=true]{color:var(--accent)}
+.compactTagPicker .tagPickerCreate{justify-content:center;margin-top:6px;padding-top:8px;border-radius:0}
+.choicePicker{width:fit-content;max-width:100%;min-width:90px}
+.choicePicker .tagPickerTrigger{min-height:31px;padding:4px 8px;font-size:13px}
+.choicePicker .tagPickerTrigger>span{font-size:inherit;color:var(--text)}
+.choicePicker .tagPickerMenu{position:absolute;left:0;top:100%;z-index:20;min-width:max(100%,135px);background:var(--panel)}
+.choicePicker .tagPickerOptions{max-height:190px}
+.choicePicker .tagPickerOptions>button{white-space:nowrap}
+.choicePicker .tagPickerOptions>button>span{color:inherit;font-size:inherit}
+.bulkGenderPicker{flex:0 1 auto;min-width:0}
+@media(max-width:780px){.choicePicker .tagPickerTrigger{min-height:40px}.compactTagPicker .tagPickerTrigger{width:40px;height:40px;min-height:40px}.compactTagPicker .tagPickerOptions>button{min-height:42px}.tagInlineRow .categoryChip{min-height:35px}}
