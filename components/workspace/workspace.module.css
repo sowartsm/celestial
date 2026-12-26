@@ -546,3 +546,11 @@
 .choicePicker .tagPickerOptions>button>span{color:inherit;font-size:inherit}
 .bulkGenderPicker{flex:0 1 auto;min-width:0}
 @media(max-width:780px){.choicePicker .tagPickerTrigger{min-height:40px}.compactTagPicker .tagPickerTrigger{width:40px;height:40px;min-height:40px}.compactTagPicker .tagPickerOptions>button{min-height:42px}.tagInlineRow .categoryChip{min-height:35px}}
+
+/* Relationship and friend status use the same mouse-release menu as Gender. */
+.registryChoiceField .choicePicker{width:100%;min-width:0}
+.registryChoiceField .choicePicker .tagPickerTrigger{min-height:34px}
+.registryChoiceField .choicePicker .tagPickerMenu{width:max(100%,180px);min-width:100%;max-width:calc(100cqw - 8px)}
+.registryChoiceField .choicePicker .tagPickerOptions{max-height:230px}
+.registryChoiceField .choicePicker .tagPickerOptions>button{white-space:normal}
+@media(max-width:780px){.registryChoiceField .choicePicker .tagPickerTrigger{min-height:42px}}
