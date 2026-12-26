@@ -19,3 +19,7 @@ Use a verified HTTPS staging deployment for actual PWA installation. The normal 
 ## Privacy
 
 There is deliberately no service worker or custom cache in this milestone: player responses, history, notes and auth data must not be added to Cache Storage. Existing normal browser asset caching and session behavior are unchanged. Offline player access is not supported. Later, add only versioned immutable static assets to a scoped cache and test sign-out and revocation before enabling it. Deploy behind HTTPS before sharing with friends.
+
+## Remember sign-in
+
+On a secure origin (HTTPS or loopback), select **Keep me signed in on this device** when signing in. Supabase stores its session tokens in browser storage, not the password or player data. Use only on a trusted device. A standalone app with a remembered session opens the workspace at launch; the normal browser home page remains a public lookup. The server rechecks account identity and membership at every directory load. Temporary restore errors can be retried. Explicit sign-out removes the saved session on that origin. No database changes are needed.

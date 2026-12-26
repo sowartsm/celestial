@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Database, LockKeyhole, Sparkles } from "lucide-react";
 import Workspace from "./Workspace";
@@ -10,6 +10,7 @@ import type { Action, WorkspaceState } from "@/lib/workspace/model";
 import type { WorkspaceDelta } from "@/lib/workspace/delta";
 import styles from "./workspace.module.css";
 import { useWorkspaceTheme } from "./useWorkspaceTheme";
+import {canRememberSession,hasRememberedSession,clearRememberedSession,rememberedSessionKey} from "@/lib/workspace/rememberSession";
 
 const url = process.env.NEXT_PUBLIC_CELESTIAL_STAGING_URL;
 const key = process.env.NEXT_PUBLIC_CELESTIAL_STAGING_PUBLISHABLE_KEY;
@@ -25,40 +26,117 @@ export default function StagingConnect() {
   const [opening,setOpening]=useState(false);
   const [theme,toggleTheme] = useWorkspaceTheme();
 
+  const [remember,setRemember]=useState(false);
+  const [rememberAvailable,setRememberAvailable]=useState(false);
+  const [checkingSession,setCheckingSession]=useState(true);
+  const [restoreFailed,setRestoreFailed]=useState(false);
+  const subscription=useRef<{unsubscribe:()=>void}|null>(null);
+  const persistence=useRef(false);
+  const authEpoch=useRef(0);
+
+  function getClient(persist:boolean){
+    if(client.current&&persistence.current===persist)return client.current;
+    if(!url||!key)throw new Error("Add the staging URL and publishable key to .env.local, then restart Next.js.");
+    subscription.current?.unsubscribe();
+    if(client.current)void client.current.auth.stopAutoRefresh();
+    const next=createClient(url,key,{auth:{
+      persistSession:persist, autoRefreshToken:true,detectSessionInUrl:false,
+      storageKey:persist?rememberedSessionKey:rememberedSessionKey+":tab"
+    }});
+    client.current=next;persistence.current=persist;
+    subscription.current=next.auth.onAuthStateChange(event=>{
+      if(event==="SIGNED_OUT"&&client.current===next){
+        authEpoch.current++;
+        if(persist)clearRememberedSession();
+        setWorkspace(null);setFriend(null);setRestoreFailed(false);
+      }
+    }).data.subscription;
+    return next;
+  }
+
+  // Session persistence never grants a role: each launch verifies the token and
+  // current membership through the existing server-side directory endpoints.
+  async function openWorkspace(accessToken:string){
+    setOpening(true);
+    const epoch=authEpoch.current;
+    const checkCurrent=()=>{if(epoch!==authEpoch.current)throw new RequestError("Session changed.",401)};
+    try{
+      const initial=await requestData("",undefined,accessToken) as WorkspaceState;
+      if(!Array.isArray(initial.players)||!Array.isArray(initial.categories)||!Array.isArray(initial.history))throw new Error("Invalid workspace response.");
+      checkCurrent();setWorkspace(initial);setFriend(null);
+    }catch(error){
+      if(!(error instanceof RequestError)||error.status!==403)throw error;
+      const initial=await requestData("",undefined,accessToken,"friends") as FriendDirectory;
+      if(initial.role!=="friend"||!Array.isArray(initial.players))throw new Error("Invalid friend directory.");
+      checkCurrent();setFriend(initial);setWorkspace(null);
+    }
+  }
+
+  async function restoreSession(){
+    setCheckingSession(true);setBusy(true);setError("");setRestoreFailed(false);
+    try{
+      if(!hasRememberedSession())return;
+      const auth=getClient(true).auth;
+      const {data,error}=await auth.getSession();
+      if(error)throw error;
+      if(!data.session){clearRememberedSession();return;}
+      await openWorkspace(data.session.access_token);
+    }catch(e){
+      // Expired/revoked identities must sign in again. Temporary network errors
+      // keep the local session and offer a retry, not a destructive logout.
+      const status=typeof e==="object"&&e!==null&&"status" in e?e.status:undefined;
+      if(status===401||status===403||!hasRememberedSession()){
+        await client.current?.auth.signOut({scope:"local"}).catch(()=>{});
+        clearRememberedSession();
+        setError("Saved session expired or access was revoked. Sign in again.");
+      }else{
+        setRestoreFailed(true);
+        setError("Could not restore your session. Retry or forget the saved sign-in.");
+      }
+    }finally{setCheckingSession(false);setBusy(false);setOpening(false);}
+  }
+
+  useEffect(()=>{
+    setRememberAvailable(canRememberSession());
+    // Schedule once so React's development Strict Mode cleanup does not create
+    // two auth clients and race to refresh the same saved session.
+    const timer=window.setTimeout(()=>void restoreSession(),0);
+    return ()=>{
+      window.clearTimeout(timer);
+      subscription.current?.unsubscribe();
+      authEpoch.current++;
+      if(client.current)void client.current.auth.stopAutoRefresh();
+      client.current=null;
+    };
+  },[]);
+
   async function connect(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy||checkingSession||restoreFailed) return;
     if (!url || !key) { setError("Add the staging URL and publishable key to .env.local, then restart Next.js."); return; }
     setBusy(true); setError("");
     try {
-      client.current ??= createClient(url, key, {
-        auth: { persistSession: false, autoRefreshToken: true, detectSessionInUrl: false }
-      });
-      const auth = await client.current.auth.signInWithPassword({ email: email.trim(), password });
+      const persist=remember&&canRememberSession();
+      if(!persist)clearRememberedSession();
+      const auth = await getClient(persist).auth.signInWithPassword({ email: email.trim(), password });
       setPassword("");
       if (auth.error || !auth.data.session) { setError("Sign-in failed. Check your staging account credentials."); return; }
-      // The directory endpoint already checks both the token and admin role.
-      // Avoid an extra authenticated stats request before opening the registry.
-      setOpening(true);
-      try{
-        const initial=await requestData("",undefined,auth.data.session.access_token) as WorkspaceState;
-        if(!Array.isArray(initial.players)||!Array.isArray(initial.categories)||!Array.isArray(initial.history))throw new Error("Invalid workspace response.");
-        setWorkspace(initial);setFriend(null);
-      }catch(error){
-        if(!(error instanceof RequestError)||error.status!==403)throw error;
-        const initial=await requestData("",undefined,auth.data.session.access_token,"friends") as FriendDirectory;
-        if(initial.role!=="friend"||!Array.isArray(initial.players))throw new Error("Invalid friend directory.");
-        setFriend(initial);setWorkspace(null);
-      }
+      await openWorkspace(auth.data.session.access_token);
     } catch(e) {
       setPassword("");
       setError(e instanceof Error?e.message:"Unable to open the staging workspace.");
       await client.current?.auth.signOut({ scope: "local" }).catch(() => {});
+      clearRememberedSession();
     } finally { setBusy(false);setOpening(false); }
   }
   async function signOut() {
-    await client.current?.auth.signOut({ scope: "local" }).catch(() => {});
-    setWorkspace(null); setFriend(null); setError(""); setPassword("");
+    authEpoch.current++;
+    setBusy(true);
+    try{await client.current?.auth.signOut({ scope: "local" }).catch(() => {});}
+    finally{
+      clearRememberedSession();
+      setWorkspace(null);setFriend(null);setError("");setPassword("");setRestoreFailed(false);setCheckingSession(false);setBusy(false);setOpening(false);
+    }
   }
 
   async function requestData(path="",action?:Action|SharingAction,initialToken?:string,endpoint:"workspace"|"friends"|"sharing"="workspace"):Promise<unknown> {
@@ -96,9 +174,9 @@ export default function StagingConnect() {
     <section className={styles.single}>
       <div className={styles.connectCard}>
         <div className={styles.heading}><h1>Staging access</h1><p>Sign in to your staging workspace.</p></div>
-        <form onSubmit={connect}><div className={styles.fields}><label className={styles.field+" "+styles.full}><span>Email</span><input type="email" autoComplete="username" disabled={busy} required value={email} onChange={e=>setEmail(e.target.value)}/></label><label className={styles.field+" "+styles.full}><span>Password</span><input type="password" autoComplete="current-password" disabled={busy} required value={password} onChange={e=>setPassword(e.target.value)}/></label></div>{error&&<p role="alert" className={styles.error}>{error}</p>}<div className={styles.save}><button type="submit" disabled={busy} className={styles.primary}><LockKeyhole size={16}/>{opening?"Loading workspace…":busy?"Signing in…":"Sign in"}</button></div></form>
-        <div className={styles.muted} style={{display:"flex",alignItems:"center",gap:8,marginTop:18}}><Database size={15}/> Session stays in this tab · Staging data</div>
-        <p className={styles.muted}><a href="/workspace" style={{color:"var(--accent)"}}>Return to sample workspace</a></p>
+        {checkingSession?<p role="status" className={styles.muted}>Checking saved sign-in…</p>:restoreFailed?<><p role="alert" className={styles.error}>{error}</p><div className={styles.actions}><button type="button" className={styles.primary} disabled={busy} onClick={()=>void restoreSession()}>Retry session</button><button type="button" className={styles.secondary} disabled={busy} onClick={()=>void signOut()}>Forget saved sign-in</button></div></>:<form onSubmit={connect}><div className={styles.fields}><label className={styles.field+" "+styles.full}><span>Email</span><input type="email" autoComplete="username" disabled={busy} required value={email} onChange={e=>setEmail(e.target.value)}/></label><label className={styles.field+" "+styles.full}><span>Password</span><input type="password" autoComplete="current-password" disabled={busy} required value={password} onChange={e=>setPassword(e.target.value)}/></label></div>{rememberAvailable&&<label className={styles.checkLabel} style={{marginTop:12}}><input type="checkbox" checked={remember} disabled={busy} onChange={e=>setRemember(e.target.checked)}/> Keep me signed in on this device</label>}{error&&<p role="alert" className={styles.error}>{error}</p>}<div className={styles.save}><button type="submit" disabled={busy} className={styles.primary}><LockKeyhole size={16}/>{opening?"Loading workspace…":busy?"Signing in…":"Sign in"}</button></div></form>}
+        <div className={styles.muted} style={{display:"flex",alignItems:"center",gap:8,marginTop:18}}><Database size={15}/> {rememberAvailable&&remember?"Sign in stays on this device":"Session stays in this tab"} · Staging data</div>
+        <p className={styles.muted}><a href="/workspace" style={{color:"var(--accent)"}}>Return to sample workspace</a> · <a href="/?public=1" style={{color:"var(--accent)"}}>Public UID lookup</a></p>
       </div>
     </section>
   </main>;
