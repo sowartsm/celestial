@@ -47,8 +47,8 @@ export type BatchOperation="archive"|"restore"|"star"|"unstar"|"category-add"|"t
 export type BatchAction={type:"batch";uids:string[];operation:BatchOperation;value?:string;timestamp:string};
 export function actionTouchesPlayer(a:Action,uid:string){return a.type==="batch"?a.uids.includes(uid):"uid" in a&&a.uid===uid;}
 export const pipeValues=(value:string)=>value.split("|").map(v=>v.trim()).filter(Boolean);
-// Gender is independent of ordinary tags. Reserve only exact M/F tag tokens.
-export const isGenderTag=(value:string)=>/^[mf]$/i.test(value.trim());
+// Gender is independent of ordinary tags. Reserve exact M/F and legacy male/female tag tokens.
+export const isGenderTag=(value:string)=>/^(?:m|f|male|female)$/i.test(value.trim());
 export const genderValue=(value:unknown):string=>value==="M"||value==="F"||value==="both"?value:"";
 export type Action = CategoryAction | BatchAction
   | { type: "add"; uid: string; name: string; relationship: Relationship; timestamp: string }
