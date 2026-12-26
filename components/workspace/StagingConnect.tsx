@@ -163,11 +163,12 @@ export default function StagingConnect() {
   async function loadPlayer(uid:string){return await requestData("?player="+encodeURIComponent(uid)) as WorkspaceDelta;}
   async function loadActivity(){return await requestData("?activity=1") as WorkspaceDelta;}
   async function searchNotes(query:string){return (await requestData("?search="+encodeURIComponent(query)) as {uids:string[]}).uids;}
+  async function searchFriendNotes(query:string){return (await requestData("?search="+encodeURIComponent(query),undefined,undefined,"friends") as {uids:string[]}).uids;}
   async function loadFriendDirectory(){return await requestData("",undefined,undefined,"friends") as FriendDirectory;}
   async function loadFriendProfile(uid:string){return (await requestData("?player="+encodeURIComponent(uid),undefined,undefined,"friends") as {player:FriendProfile}).player;}
   async function loadSharing(){return (await requestData("",undefined,undefined,"sharing") as {friends:FriendAccount[]}).friends;}
   async function changeSharing(action:SharingAction){await requestData("",action,undefined,"sharing");}
-  if(friend)return <FriendWorkspace initial={friend} loadDirectory={loadFriendDirectory} loadProfile={loadFriendProfile} signOut={signOut}/>;
+  if(friend)return <FriendWorkspace initial={friend} loadDirectory={loadFriendDirectory} loadProfile={loadFriendProfile} searchNotes={searchFriendNotes} signOut={signOut}/>;
   if(workspace)return <Workspace live={{initial:workspace,mutate:mutateWorkspace,reload:requestWorkspace,loadPlayer,loadActivity,searchNotes,signOut,loadSharing,changeSharing}}/>;
   return <main className={styles.root} data-theme={theme}>
     <header className={styles.top}><div className={styles.brand}><Sparkles size={20}/><b>Celestial</b><span>Staging connection</span></div><button type="button" className={styles.secondary} onClick={toggleTheme}>Switch theme</button></header>
