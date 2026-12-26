@@ -469,3 +469,23 @@
 .permanentDelete form{display:grid;gap:9px}
 .permanentDelete p{font-size:12px;line-height:1.5;color:var(--muted);margin:0}
 .permanentDelete .actions{justify-content:flex-end}
+
+/* Search is the primary workflow: make it easier to spot without adding a toolbar row on desktop. */
+.root :is(.tools,.friendDirectory,.lookup) .search input{
+  min-height:46px;font-size:14px;padding-left:39px;border-radius:9px;
+  border-color:var(--edge);border-color:color-mix(in srgb,var(--accent) 30%,var(--edge));
+}
+.root :is(.tools,.friendDirectory,.lookup,.publicSearchForm) .search svg{
+  left:12px;width:18px;height:18px;color:var(--accent);
+}
+.publicSearch{width:min(720px,calc(100% - 32px))}
+.root .publicSearchForm input{
+  min-height:54px;font-size:16px;padding-left:42px;border-radius:10px;
+  border-color:var(--edge);border-color:color-mix(in srgb,var(--accent) 38%,var(--edge));
+}
+.publicSearchForm .primary{min-height:54px;padding-inline:18px;font-size:14px;border-radius:10px}
+@media(max-width:780px){
+  .root :is(.tools,.friendDirectory,.lookup) .search input{min-height:48px;font-size:16px}
+  .tools .search{flex-basis:100%}
+  .publicSearchForm .primary{padding-inline:13px}
+}
