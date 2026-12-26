@@ -163,6 +163,29 @@ async function readPlayerDelta(server:SupabaseClient,uid:string,knownRecord?:Row
   return {kind:"player",player:state.players[0],history:state.history};
 }
 
+// Verify identity first, then read role + one complete profile in a single RPC.
+// Older staging databases retain the previous authorized read until migration 012 is applied.
+async function fastProfileReply(server:SupabaseClient,userId:string,uid:string,timing:ServerTimings){
+  const result=await timing.measure("profile_rpc",()=>server.rpc("celestial_admin_profile_v1",{p_user_id:userId,p_uid:uid}));
+  if(result.error?.code==="PGRST202"){
+    const member=await timing.measure("membership",()=>server.from("workspace_members").select("role").eq("user_id",userId).maybeSingle());
+    if(member.error)return reply({error:"Cannot verify workspace membership."},503);
+    if(member.data?.role!=="admin")return reply({error:"Admin membership required."},403);
+    return reply(await timing.measure("profile_legacy",()=>readPlayerDelta(server,uid)));
+  }
+  if(result.error||!result.data||typeof result.data!=="object")throw new Error("Unable to load profile.");
+  const page=result.data as Row;
+  if(page.allowed===false)return reply({error:"Admin membership required."},403);
+  if(page.allowed!==true)throw new Error("Invalid profile response.");
+  if(page.record===null)return reply({error:"Player not found."},404);
+  if(!page.record||typeof page.record!=="object"||(page.record as Row).uid!==uid||
+    !Array.isArray(page.encounters)||!Array.isArray(page.history)||!Array.isArray(page.starred))
+    throw new Error("Invalid profile response.");
+  const state=assemble([page.record as Row],page.encounters as Row[],page.history as Row[],page.starred,[]);
+  const delta:WorkspaceDelta={kind:"player",player:state.players[0],history:state.history};
+  return reply(delta);
+}
+
 async function readStarDelta(server:SupabaseClient,uid:string):Promise<WorkspaceDelta>{
   const result=await server.from("categories").select("starred").eq("id","main").maybeSingle();
   if(result.error)throw new Error("Unable to confirm star.");
@@ -191,14 +214,16 @@ async function handleGet(request:NextRequest,timing:ServerTimings){
       const state=await timing.measure("admin_directory",()=>readDirectory(identity.server!,identity.userId!,timing));
       return state?reply(state):reply({error:"Admin membership required."},403);
     }
-    const auth=await authorize(request,timing);
-    if(auth.response)return auth.response;
-    const server=auth.server!;
     if(params.has("player")){
       const uid=params.get("player")??"";
       if(!/^\d{1,32}$/.test(uid))return reply({error:"Invalid UID."},400);
-      return reply(await timing.measure("profile",()=>readPlayerDelta(server,uid)));
+      const identity=await verifyIdentity(request,timing);
+      if(identity.response)return identity.response;
+      return await fastProfileReply(identity.server!,identity.userId!,uid,timing);
     }
+    const auth=await authorize(request,timing);
+    if(auth.response)return auth.response;
+    const server=auth.server!;
     if(params.get("activity")==="1")return reply(await timing.measure("activity",()=>readActivity(server)));
     const query=(params.get("search")??"").trim();
     if(!query||query.length>300)return reply({error:"Enter a search of 1–300 characters."},400);

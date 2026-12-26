@@ -27,3 +27,7 @@ Apply 010_first_met_visibility.sql after 009 to restore public and friend first 
 ## 011: permanent deletion
 
 Apply 011_permanent_delete.sql after 010. No data is deleted by the migration. An admin must archive a profile first, then type its exact UID in the Archived profile. The server verifies admin membership and checks the archived timestamp inside an atomic transaction. Deletes the profile, all encounters and profile history, and removes live category/star memberships. The directory applies only the confirmed deletion delta; normal archive remains reversible. Historical import receipts and external backups are retained.
+
+## 012: fast profile loads
+
+Apply 012_fast_profile.sql after 011. After server auth, the selected profile, current admin membership, encounters, history and star state are fetched in a single consistent database RPC. The server still maps the same profile response, including removed encounter audit entries, and the existing authorized read is retained as a fallback if staging has not applied the migration. Unique search results are prefetched in the current admin workspace in memory. No full registry or player history is stored in browser persistence. No production or staging player rows are modified.

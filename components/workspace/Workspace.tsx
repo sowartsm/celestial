@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useRef, useId, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef, useId, useSyncExternalStore, type FormEvent } from "react";
 import { Sparkles, UsersRound, Star, History, Search, Sun, Moon, Plus, CalendarPlus, ChevronLeft, ChevronRight, ArrowLeft, Check, X, CalendarDays, LogOut, Pencil, Copy, Folder, RefreshCw, Archive, RotateCcw, SlidersHorizontal, MoreHorizontal, Trash2, ShieldCheck } from "lucide-react";
 import { initialWorkspace, reducer, latestEncounter, encounterRecords, actionTouchesPlayer, pipeValues, genderTag, isGenderTag, relationships, relationshipGroup, relationshipLabel, editableFields, validDateOnly, formatDate, formatTime, anniversary, type Player, type Change, type EditablePlayer, type Relationship, type WorkspaceState, type Action, type Category, type CategoryAction, type BatchOperation, type EncounterRecord } from "@/lib/workspace/model";
 import styles from "./workspace.module.css";
@@ -305,16 +305,37 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
   const [profileError,setProfileError]=useState<{uid:string;message:string}|null>(null);
   const [retryProfile,setRetryProfile]=useState(0);
   const loadPlayer=live?.loadPlayer;
+  // Coalesce prefetch and click requests for the same confirmed player version.
+  // The queue still rejects stale reads after a mutation, archive or refresh.
+  const inFlightProfiles=useRef(new Map<string,{record:Player;promise:Promise<boolean>}>());
+  const requestProfile=useCallback((uid:string)=>{
+    const snapshot=queue.getSnapshot();
+    const record=snapshot.confirmed.players.find(p=>p.uid===uid);
+    if(!loadPlayer||!record||record.detailsLoaded!==false||snapshot.problem?.refreshing||
+      snapshot.pending.some(item=>actionTouchesPlayer(item.action,uid)))return Promise.resolve(false);
+    const existing=inFlightProfiles.current.get(uid);
+    if(existing?.record===record)return existing.promise;
+    const promise:Promise<boolean>=queue.hydrate(()=>loadPlayer(uid),a=>actionTouchesPlayer(a,uid),
+      (before,after)=>before.players.find(p=>p.uid===uid)===after.players.find(p=>p.uid===uid))
+      .finally(()=>{if(inFlightProfiles.current.get(uid)?.promise===promise)inFlightProfiles.current.delete(uid)});
+    inFlightProfiles.current.set(uid,{record,promise});
+    return promise;
+  },[queue,loadPlayer]);
+  const prefetchUid=registryView&&normalizedQuery&&display.length===1&&display[0].detailsLoaded===false?display[0].uid:"";
+  useEffect(()=>{
+    if(!prefetchUid||!loadPlayer||save.problem?.refreshing)return;
+    // Only a unique search result is warmed; no background full-registry reads.
+    const timer=window.setTimeout(()=>{void requestProfile(prefetchUid).catch(()=>{});},200);
+    return()=>window.clearTimeout(timer);
+  },[prefetchUid,loadPlayer,requestProfile,save.problem?.refreshing]);
   useEffect(()=>{
     if(!targetUid||!loadPlayer||targetBusy||save.problem?.refreshing)return;
     if(view!=="lookup"&&(narrow||window.innerWidth<=780)&&!mobileProfile)return;
     let active=true;
     setProfileError(null);
-    void queue.hydrate(()=>loadPlayer(targetUid),a=>actionTouchesPlayer(a,targetUid),
-      (before,after)=>before.players.find(p=>p.uid===targetUid)===after.players.find(p=>p.uid===targetUid))
-      .catch(error=>{if(active)setProfileError({uid:targetUid,message:error instanceof Error?error.message:"Unable to load profile."})});
+    void requestProfile(targetUid).catch(error=>{if(active)setProfileError({uid:targetUid,message:error instanceof Error?error.message:"Unable to load profile."})});
     return()=>{active=false};
-  },[queue,loadPlayer,targetUid,confirmedTarget,targetBusy,save.problem?.refreshing,view,mobileProfile,narrow,retryProfile]);
+  },[requestProfile,loadPlayer,targetUid,confirmedTarget,targetBusy,save.problem?.refreshing,view,mobileProfile,narrow,retryProfile]);
   const [activityError,setActivityError]=useState("");
   const [retryActivity,setRetryActivity]=useState(0);
   const loadActivity=live?.loadActivity;
