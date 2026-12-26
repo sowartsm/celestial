@@ -19,3 +19,7 @@ Player history captures full before/after database rows. Deleting players will b
 ## 009: access levels
 
 Apply 009_friend_access.sql after 008. Admins use the existing workspace; friends authenticate through /workspace/connect or /friends and can read every active player's UID, name, nickname, public note and friends note. The public home page performs exact UID lookups only and returns UID, name and public note. Archived records, private notes and history are never returned by either read-only endpoint. Create a test account under Supabase Authentication, then enroll its email from the admin shield button. Revoke membership to deny subsequent authenticated requests. The legacy APIs are disabled on v2 and the historical public backups have been moved outside the web root. The original Git history is not rewritten.
+
+## 010: first met date
+
+Apply 010_first_met_visibility.sql after 009 to restore public and friend first interaction dates. Only the date (IST) of the earliest non-removed encounter is returned. Unknown dates are not fabricated from import timestamps, and archived players stay hidden. No rows are modified.
