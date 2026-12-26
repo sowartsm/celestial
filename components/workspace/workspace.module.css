@@ -571,3 +571,11 @@
   }
 }
 @media(max-width:780px){.row .personText:has(.playerListMeta) .personName{min-height:22px}.playerListMeta{font-size:10.5px}}
+
+/* Reuse the same press-drag-release menus for all bulk controls. */
+.bulkOperationPicker{flex:0 1 165px;min-width:125px;max-width:100%}
+.bulkChoicePicker{flex:1 1 180px;min-width:0;max-width:100%}
+.bulkOperationPicker .choicePicker,.bulkChoicePicker .choicePicker{width:100%;min-width:0}
+.bulkOperationPicker .choicePicker .tagPickerMenu,.bulkChoicePicker .choicePicker .tagPickerMenu{width:max(100%,160px);max-width:calc(100vw - 30px)}
+.bulkOperationPicker .choicePicker .tagPickerOptions>button,.bulkChoicePicker .choicePicker .tagPickerOptions>button{white-space:normal}
+@media(max-width:780px){.bulkOperationPicker{flex:1 1 125px}.bulkChoicePicker{flex:1 1 130px}}
