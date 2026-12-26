@@ -29,7 +29,7 @@ async function authorize(request:NextRequest,timing:ServerTimings){
   const member=await timing.measure("membership",()=>server.from("workspace_members").select("role").eq("user_id",identity.userId!).maybeSingle());
   if(member.error)return {response:reply({error:"Cannot verify workspace membership."},503)};
   if(member.data?.role!=="admin")return {response:reply({error:"Admin membership required."},403)};
-  return {server};
+  return {server,userId:identity.userId!};
 }
 
 const fields=editableFields;
@@ -250,6 +250,17 @@ async function handlePost(request:NextRequest,timing:ServerTimings){
     }
     if(typeof a.uid!=="string"||!/^\d{1,32}$/.test(a.uid))return reply({error:"Enter a valid numeric UID."},400);
     const uid=a.uid;
+    if(a.type==="permanent-delete"){
+      if(a.confirmation!==uid||typeof a.archivedAt!=="string"||a.archivedAt.length>80||!Number.isFinite(Date.parse(a.archivedAt)))return reply({error:"Enter the exact archived player UID to confirm."},400);
+      // Preserve the database timestamp precision rather than round through JS Date.
+      const {error}=await server.rpc("celestial_permanently_delete_player",{p_admin_id:auth.userId!,p_uid:uid,p_confirmation:a.confirmation,p_archived_at:a.archivedAt});
+      if(error?.code==="PGRST202")return reply({error:"Run staging migration 011_permanent_delete.sql first."},503);
+      if(error?.code==="42501")return reply({error:"Admin membership required."},403);
+      if(error?.code==="P0002")return reply({error:"Archived profile changed or no longer exists. Refresh before retrying."},409);
+      if(error)return reply({error:"Unable to confirm deletion. Check database state before retrying."},503);
+      const delta:WorkspaceDelta={kind:"deleted",uid};
+      return reply(delta);
+    }
     if(a.type==="encounter-change"){
       const previous=typeof a.previous==="string"?new Date(a.previous):null;
       const next=typeof a.occurredAt==="string"?new Date(a.occurredAt):null;

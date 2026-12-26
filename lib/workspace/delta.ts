@@ -1,8 +1,9 @@
-import type { Category, Change, Player, WorkspaceState } from "./model";
+import { removePlayer, type Category, type Change, type Player, type WorkspaceState } from "./model";
 
 // Save confirmations and on-demand reads merge into the lightweight directory.
 export type WorkspaceDelta =
   | { kind:"player"; player:Player; history:Change[] }
+  | { kind:"deleted"; uid:string }
   | { kind:"star"; uid:string; starred:boolean }
   | { kind:"category"; id:string; category:Category|null }
   | { kind:"activity"; history:Change[] }
@@ -24,6 +25,10 @@ function mergeHistory(existing:Change[],incoming:Change[],uid:string):Change[]{
 export function mergeWorkspaceDelta(state:WorkspaceState,delta:WorkspaceDelta):WorkspaceState {
   if(!delta||typeof delta!=="object")throw new Error("Invalid save confirmation.");
   switch(delta.kind){
+    case "deleted":{
+      if(typeof delta.uid!=="string"||!/^\d{1,32}$/.test(delta.uid))throw new Error("Invalid deletion confirmation.");
+      return removePlayer(state,delta.uid);
+    }
     case "player":{
       const player=delta.player;
       if(!player||typeof player.uid!=="string"||!Array.isArray(player.encounters)||!Array.isArray(delta.history)||delta.history.some(h=>!h||h.uid!==player.uid))

@@ -51,6 +51,7 @@ export type Action = CategoryAction | BatchAction
   | { type: "add"; uid: string; name: string; relationship: Relationship; timestamp: string }
   | { type: "edit"; uid: string; patch: Partial<EditablePlayer>; timestamp: string }
   | { type: "star"; uid: string; timestamp: string }
+  | {type:"permanent-delete";uid:string;confirmation:string;archivedAt:string;timestamp:string}
   | { type: "encounter"; uid: string; timestamp: string; manual?: boolean }
   | {type:"encounter-change";uid:string;id:string;timestamp:string;previous:string;operation:"edit"|"remove";occurredAt?:string};
 export function blankPlayer(): EditablePlayer {
@@ -96,7 +97,17 @@ export function parseCategories(value:unknown):Category[]{
 export function categoryLabelTaken(categories:Category[], label:string, exceptId?:string){
   return categories.some(c=>c.id!==exceptId&&c.label.trim().toLowerCase()===label.trim().toLowerCase());
 }
+// Shared removal for the demo and confirmed server delta. Never retain profile history or memberships.
+export function removePlayer(state:WorkspaceState,uid:string):WorkspaceState{
+  return {...state,players:state.players.filter(p=>p.uid!==uid),history:state.history.filter(h=>h.uid!==uid),
+    categories:state.categories.map(c=>c.uids.includes(uid)?{...c,uids:c.uids.filter(u=>u!==uid)}:c)};
+}
 export function reducer(state: WorkspaceState, action: Action): WorkspaceState {
+  if(action.type==="permanent-delete"){
+    const p=state.players.find(player=>player.uid===action.uid);
+    if(!p?.archivedAt||p.archivedAt!==action.archivedAt||action.confirmation!==p.uid||!/^\d{1,32}$/.test(p.uid))return state;
+    return removePlayer(state,p.uid);
+  }
   if(action.type==="batch"){
     const uids=new Set(action.uids),op=action.operation,value=action.value??"";
     if(!uids.size||uids.size>1000||state.players.filter(p=>uids.has(p.uid)&&(op==="restore"?!!p.archivedAt:!p.archivedAt)).length!==uids.size)return state;

@@ -462,3 +462,10 @@
 .publicSearchForm input{min-height:44px}
 .publicResult{display:block!important;margin-top:14px}
 .sharingRow>b{flex:1;min-width:0;overflow-wrap:anywhere}
+
+/* Irreversible actions are visually separated from the normal profile controls. */
+.permanentDelete{padding:8px 0;border-bottom:1px solid var(--edge)}
+.permanentDelete .danger{gap:6px;background:transparent}
+.permanentDelete form{display:grid;gap:9px}
+.permanentDelete p{font-size:12px;line-height:1.5;color:var(--muted);margin:0}
+.permanentDelete .actions{justify-content:flex-end}

@@ -23,3 +23,7 @@ Apply 009_friend_access.sql after 008. Admins use the existing workspace; friend
 ## 010: first met date
 
 Apply 010_first_met_visibility.sql after 009 to restore public and friend first interaction dates. Only the date (IST) of the earliest non-removed encounter is returned. Unknown dates are not fabricated from import timestamps, and archived players stay hidden. No rows are modified.
+
+## 011: permanent deletion
+
+Apply 011_permanent_delete.sql after 010. No data is deleted by the migration. An admin must archive a profile first, then type its exact UID in the Archived profile. The server verifies admin membership and checks the archived timestamp inside an atomic transaction. Deletes the profile, all encounters and profile history, and removes live category/star memberships. The directory applies only the confirmed deletion delta; normal archive remains reversible. Historical import receipts and external backups are retained.
