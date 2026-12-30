@@ -1,3 +1,4 @@
+import { authFailureStatus } from "@/lib/workspace/authStatus";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { ServerTimings } from "@/lib/workspace/serverTimings";
@@ -27,7 +28,7 @@ async function handleGet(request:NextRequest,timing:ServerTimings){
     const options = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
     const authClient = createClient(url, publishable, options);
     const { data: identity, error: authError } = await timing.measure("auth",()=>authClient.auth.getUser(match[1]));
-    if (authError || !identity.user) return reply({ error: "Invalid or expired session." }, 401);
+    if (authError || !identity.user) {const status=authError?authFailureStatus(authError):401;return reply({error:status===401?"Invalid or expired session.":"Authentication temporarily unavailable."},status);}
 
     // Never trust an email, role, or user ID supplied by the browser.
     // The privileged client is constructed only in this server route.

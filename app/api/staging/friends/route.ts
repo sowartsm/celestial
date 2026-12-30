@@ -1,6 +1,7 @@
+import {readFriendDirectory} from "@/lib/workspace/readFriendDirectory";
 import { NextRequest } from "next/server";
 import { accessIdentity,accessReply,accessError } from "@/lib/workspace/friendAuth";
-import { friendEntry,friendProfile,numericUid,type FriendEntry } from "@/lib/workspace/friendAccess";
+import { friendProfile,numericUid } from "@/lib/workspace/friendAccess";
 export const dynamic="force-dynamic";
 export async function GET(request:NextRequest){
   try{
@@ -33,15 +34,6 @@ export async function GET(request:NextRequest){
       if(!data.player)return accessReply({error:"Player not found."},404);
       return accessReply({player:friendProfile(data.player)});
     }
-    const players:FriendEntry[]=[];
-    for(let offset=0;;offset+=500){
-      const {data,error}=await server.rpc("celestial_friend_directory",{p_user_id:userId,p_offset:offset});
-      if(error)return accessError(error.code);
-      if(data?.allowed!==true)return accessReply({error:"Friend membership required."},403);
-      if(!Array.isArray(data.players)||data.players.length>500)return accessReply({error:"Invalid directory response."},503);
-      players.push(...data.players.map(friendEntry));
-      if(data.players.length<500)break;
-    }
-    return accessReply({role:"friend",players});
+    return await readFriendDirectory(server,userId);
   }catch{return accessReply({error:"Unable to load players."},503);}
 }

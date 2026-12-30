@@ -86,6 +86,16 @@ export class BackgroundSaveQueue<S,A,D=S>{
     return true;
   };
 
+  // Evict only confirmed read caches. Never touch pending writes or recovery.
+  compact=(trim:(state:S)=>S):boolean=>{
+    if(this.running||this.snapshot.pending.length||this.snapshot.problem)return false;
+    const current=this.snapshot.confirmed;
+    const next=trim(current);
+    if(next===current)return false;
+    this.publish(next,[],null);
+    return true;
+  };
+
   // Optional explicit refresh. Never overwrite a newer confirmed snapshot or
   // interrupt work the user queued while the GET request was in flight.
   sync=async():Promise<boolean>=>{

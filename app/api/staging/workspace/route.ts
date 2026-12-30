@@ -1,3 +1,5 @@
+import {readFriendDirectory} from "@/lib/workspace/readFriendDirectory";
+import { authFailureStatus } from "@/lib/workspace/authStatus";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { blankPlayer, genderValue, pipeValues, isGenderTag, parseCategories, editableFields, fieldLabels, fieldChanges, textValue, validDateOnly, formatDate, formatTime, type Player, type Change, type WorkspaceState } from "@/lib/workspace/model";
@@ -18,7 +20,7 @@ async function verifyIdentity(request: NextRequest,timing:ServerTimings) {
   if (!token) return { response:reply({error:"Sign in required."},401) };
   const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
   const {data,error}=await timing.measure("auth",()=>createClient(url,publishable,options).auth.getUser(token));
-  if(error||!data.user)return {response:reply({error:"Invalid or expired session."},401)};
+  if(error||!data.user){const status=error?authFailureStatus(error):401;return {response:reply({error:status===401?"Invalid or expired session.":"Authentication temporarily unavailable."},status)};}
   const server=createClient(url,secret,options);
   return {server,userId:data.user.id};
 }
@@ -212,7 +214,10 @@ async function handleGet(request:NextRequest,timing:ServerTimings){
       const identity=await verifyIdentity(request,timing);
       if(identity.response)return identity.response;
       const state=await timing.measure("admin_directory",()=>readDirectory(identity.server!,identity.userId!,timing));
-      return state?reply(state):reply({error:"Admin membership required."},403);
+      if(state)return reply(state);
+      // Bootstrap only: reuse the verified identity instead of a second HTTP/auth round trip.
+      if(params.get("bootstrap")==="1"&&Array.from(params.keys()).length===1)return await timing.measure("friend_directory",()=>readFriendDirectory(identity.server!,identity.userId!));
+      return reply({error:"Admin membership required."},403);
     }
     if(params.has("player")){
       const uid=params.get("player")??"";
