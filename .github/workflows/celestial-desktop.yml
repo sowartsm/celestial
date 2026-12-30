@@ -1,0 +1,49 @@
+name: Celestial Desktop (Windows)
+
+on:
+  push:
+    branches:
+      - desktop/tauri-v2
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/celestial-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: celestial-desktop-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - name: Install pinned Tauri CLI
+        run: npm ci
+      - name: Build Windows executable and NSIS installer
+        run: npm run build
+      - name: Test origin isolation
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml
+      - name: Upload Celestial executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Celestial-Windows-x64
+          path: |
+            desktop/src-tauri/target/release/celestial.exe
+            desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
