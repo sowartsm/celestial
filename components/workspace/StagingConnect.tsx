@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Database, LockKeyhole, Sparkles } from "lucide-react";
-import Workspace from "./Workspace";
-import FriendWorkspace from "./FriendWorkspace";
+import dynamic from "next/dynamic";
+import {authFailureStatus} from "@/lib/workspace/authStatus";
 import type {FriendDirectory,FriendProfile,FriendAccount,SharingAction} from "@/lib/workspace/friendAccess";
 class RequestError extends Error{constructor(message:string,readonly status:number){super(message)}}
 import type { Action, WorkspaceState } from "@/lib/workspace/model";
@@ -11,6 +11,10 @@ import type { WorkspaceDelta } from "@/lib/workspace/delta";
 import styles from "./workspace.module.css";
 import { useWorkspaceTheme } from "./useWorkspaceTheme";
 import {canRememberSession,hasRememberedSession,clearRememberedSession,rememberedSessionKey} from "@/lib/workspace/rememberSession";
+
+const loadingWorkspace=()=> <main className={styles.root}><p role="status" className={styles.muted}>Loading workspace…</p></main>;
+const Workspace=dynamic(()=>import("./Workspace"),{loading:loadingWorkspace});
+const FriendWorkspace=dynamic(()=>import("./FriendWorkspace"),{loading:loadingWorkspace});
 
 const url = process.env.NEXT_PUBLIC_CELESTIAL_STAGING_URL;
 const key = process.env.NEXT_PUBLIC_CELESTIAL_STAGING_PUBLISHABLE_KEY;
@@ -26,13 +30,15 @@ export default function StagingConnect() {
   const [opening,setOpening]=useState(false);
   const [theme,toggleTheme] = useWorkspaceTheme();
 
-  const [remember,setRemember]=useState(false);
+  const [remember,setRemember]=useState(true);
   const [rememberAvailable,setRememberAvailable]=useState(false);
   const [checkingSession,setCheckingSession]=useState(true);
   const [restoreFailed,setRestoreFailed]=useState(false);
   const subscription=useRef<{unsubscribe:()=>void}|null>(null);
   const persistence=useRef(false);
   const authEpoch=useRef(0);
+  const reads=useRef(new Set<AbortController>());
+  function cancelReads(){reads.current.forEach(controller=>controller.abort());reads.current.clear();}
 
   function getClient(persist:boolean){
     if(client.current&&persistence.current===persist)return client.current;
@@ -47,6 +53,7 @@ export default function StagingConnect() {
     subscription.current=next.auth.onAuthStateChange(event=>{
       if(event==="SIGNED_OUT"&&client.current===next){
         authEpoch.current++;
+        cancelReads();
         if(persist)clearRememberedSession();
         setWorkspace(null);setFriend(null);setRestoreFailed(false);
       }
@@ -60,16 +67,14 @@ export default function StagingConnect() {
     setOpening(true);
     const epoch=authEpoch.current;
     const checkCurrent=()=>{if(epoch!==authEpoch.current)throw new RequestError("Session changed.",401)};
-    try{
-      const initial=await requestData("",undefined,accessToken) as WorkspaceState;
-      if(!Array.isArray(initial.players)||!Array.isArray(initial.categories)||!Array.isArray(initial.history))throw new Error("Invalid workspace response.");
-      checkCurrent();setWorkspace(initial);setFriend(null);
-    }catch(error){
-      if(!(error instanceof RequestError)||error.status!==403)throw error;
-      const initial=await requestData("",undefined,accessToken,"friends") as FriendDirectory;
-      if(initial.role!=="friend"||!Array.isArray(initial.players))throw new Error("Invalid friend directory.");
-      checkCurrent();setFriend(initial);setWorkspace(null);
-    }
+    const initial=await requestData("?bootstrap=1",undefined,accessToken) as WorkspaceState|FriendDirectory;
+    checkCurrent();
+    if(!initial||typeof initial!=="object")throw new Error("Invalid workspace response.");
+    if("role" in initial&&initial.role==="friend"&&Array.isArray(initial.players)){
+      setFriend(initial);setWorkspace(null);
+    }else if("categories" in initial&&Array.isArray(initial.players)&&Array.isArray(initial.categories)&&Array.isArray(initial.history)){
+      setWorkspace(initial);setFriend(null);
+    }else throw new Error("Invalid workspace response.");
   }
 
   async function restoreSession(){
@@ -78,7 +83,7 @@ export default function StagingConnect() {
       if(!hasRememberedSession())return;
       const auth=getClient(true).auth;
       const {data,error}=await auth.getSession();
-      if(error)throw error;
+      if(error)throw new RequestError(error.message,authFailureStatus(error));
       if(!data.session){clearRememberedSession();return;}
       await openWorkspace(data.session.access_token);
     }catch(e){
@@ -105,6 +110,7 @@ export default function StagingConnect() {
       window.clearTimeout(timer);
       subscription.current?.unsubscribe();
       authEpoch.current++;
+      cancelReads();
       if(client.current)void client.current.auth.stopAutoRefresh();
       client.current=null;
     };
@@ -125,24 +131,40 @@ export default function StagingConnect() {
     } catch(e) {
       setPassword("");
       setError(e instanceof Error?e.message:"Unable to open the staging workspace.");
-      await client.current?.auth.signOut({ scope: "local" }).catch(() => {});
-      clearRememberedSession();
+      const status=e instanceof RequestError?e.status:undefined;
+      if(status===401||status===403||!hasRememberedSession()){
+        await client.current?.auth.signOut({ scope: "local" }).catch(() => {});
+        clearRememberedSession();
+      }else{
+        setRestoreFailed(true);
+        setError("Signed in, but the workspace could not load. Retry without entering your password again.");
+      }
     } finally { setBusy(false);setOpening(false); }
   }
   async function signOut() {
     authEpoch.current++;
+    cancelReads();
+    setWorkspace(null);setFriend(null);
     setBusy(true);
     try{await client.current?.auth.signOut({ scope: "local" }).catch(() => {});}
     finally{
+      subscription.current?.unsubscribe();subscription.current=null;
+      if(client.current)void client.current.auth.stopAutoRefresh();
+      client.current=null;
       clearRememberedSession();
       setWorkspace(null);setFriend(null);setError("");setPassword("");setRestoreFailed(false);setCheckingSession(false);setBusy(false);setOpening(false);
     }
   }
 
   async function requestData(path="",action?:Action|SharingAction,initialToken?:string,endpoint:"workspace"|"friends"|"sharing"="workspace"):Promise<unknown> {
-    const accessToken=initialToken??(await client.current?.auth.getSession())?.data.session?.access_token;
+    const epoch=authEpoch.current;
+    const session=initialToken?undefined:await client.current?.auth.getSession();
+    if(session?.error)throw new RequestError(session.error.message,authFailureStatus(session.error));
+    const accessToken=initialToken??session?.data.session?.access_token;
+    if(epoch!==authEpoch.current)throw new RequestError("Session changed.",401);
     if (!accessToken) throw new Error("Session expired. Sign out and sign in again.");
     const controller=new AbortController();
+    if(!action)reads.current.add(controller);
     const timer=setTimeout(()=>controller.abort(),25000);
     try {
       const response=await fetch("/api/staging/"+endpoint+path,{
@@ -151,12 +173,13 @@ export default function StagingConnect() {
         body:action?JSON.stringify(action):undefined,cache:"no-store",signal:controller.signal
       });
       const data=await response.json();
+      if(epoch!==authEpoch.current)throw new RequestError("Session changed.",401);
       if(!response.ok)throw new RequestError(data.error||"Staging request failed.",response.status);
       return data;
     }catch(error){
       if(controller.signal.aborted)throw new Error(action?"Request timed out. Its final database result is not confirmed.":"Loading timed out. Please retry.");
       throw error;
-    }finally{clearTimeout(timer);}
+    }finally{clearTimeout(timer);reads.current.delete(controller);}
   }
   async function requestWorkspace(){return await requestData() as WorkspaceState;}
   async function mutateWorkspace(action:Action){return await requestData("",action) as WorkspaceDelta;}

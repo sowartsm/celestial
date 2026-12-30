@@ -10,6 +10,8 @@ import TagPicker from "./TagPicker";
 import FriendAccessManager from "./FriendAccessManager";
 import type {FriendAccount,SharingAction} from "@/lib/workspace/friendAccess";
 import { CategoryManager, CategoryMembership } from "./Categories";
+import {useDocumentVisible} from "./useDocumentVisible";
+import {compactProfiles} from "@/lib/workspace/profileCache";
 import { BackgroundSaveQueue } from "@/lib/workspace/saveQueue";
 import { mergeWorkspaceDelta, type WorkspaceDelta } from "@/lib/workspace/delta";
 import { copyText, nextPlayerIndex } from "./interactions";
@@ -178,6 +180,7 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
   },live?{mutate:live.mutate,merge:mergeWorkspaceDelta,reload:live.reload}:undefined));
   const save=useSyncExternalStore(queue.subscribe,queue.getSnapshot,queue.getSnapshot);
   const state=save.visible;
+  const visible=useDocumentVisible();
   const saving=save.pending.length>0&&!save.problem;
   const blocked=!!save.problem;
   const workspaceRef=useRef<HTMLDivElement|null>(null);
@@ -362,11 +365,11 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
   },[queue,loadPlayer]);
   const prefetchUid=registryView&&normalizedQuery&&display.length===1&&display[0].detailsLoaded===false?display[0].uid:"";
   useEffect(()=>{
-    if(!prefetchUid||!loadPlayer||save.problem?.refreshing)return;
+    if(!visible||!prefetchUid||!loadPlayer||save.problem?.refreshing)return;
     // Only a unique search result is warmed; no background full-registry reads.
     const timer=window.setTimeout(()=>{void requestProfile(prefetchUid).catch(()=>{});},200);
     return()=>window.clearTimeout(timer);
-  },[prefetchUid,loadPlayer,requestProfile,save.problem?.refreshing]);
+  },[visible,prefetchUid,loadPlayer,requestProfile,save.problem?.refreshing]);
   useEffect(()=>{
     if(!targetUid||!loadPlayer||targetBusy||save.problem?.refreshing)return;
     if(view!=="lookup"&&(narrow||window.innerWidth<=780)&&!mobileProfile)return;
@@ -375,6 +378,13 @@ export default function Workspace({live}: {live?: LiveWorkspace} = {}) {
     void requestProfile(targetUid).catch(error=>{if(active)setProfileError({uid:targetUid,message:error instanceof Error?error.message:"Unable to load profile."})});
     return()=>{active=false};
   },[requestProfile,loadPlayer,targetUid,confirmedTarget,targetBusy,save.problem?.refreshing,view,mobileProfile,narrow,retryProfile]);
+  useEffect(()=>{
+    if(!live||save.pending.length||save.problem)return;
+    const keep=new Set([target?.uid,prefetchUid].filter((uid):uid is string=>!!uid));
+    // Keep the active profile (including unsaved form drafts) intact. When
+    // hidden, release other hydrated profiles and off-screen activity.
+    queue.compact(current=>compactProfiles(current,keep,visible?12:keep.size,!visible&&view!=="activity"));
+  },[live,queue,save.confirmed,save.pending.length,save.problem,target?.uid,prefetchUid,visible,view]);
   const [activityError,setActivityError]=useState("");
   const [retryActivity,setRetryActivity]=useState(0);
   const loadActivity=live?.loadActivity;
